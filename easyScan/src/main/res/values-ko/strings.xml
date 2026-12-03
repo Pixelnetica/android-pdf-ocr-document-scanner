@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="loading">로드 중…</string>
+    <string name="page_applying_crop">자르기 적용 중…</string>
+    <string name="page_crop_save_failed">자르기 결과를 저장할 수 없습니다.</string>
+    <string name="page_preview_render_failed">페이지 미리보기를 표시할 수 없습니다.</string>
     <string name="analyze">분석 중…</string>
     <string name="recognize">인식</string>
     <string name="read_empty_text">이 페이지에서 텍스트를 찾을 수 없습니다.</string>

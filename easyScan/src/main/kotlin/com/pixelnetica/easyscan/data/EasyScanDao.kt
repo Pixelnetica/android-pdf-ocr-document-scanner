@@ -11,6 +11,7 @@ import com.pixelnetica.scanning.ScanPicture
 import com.pixelnetica.scanning.ScanText
 import com.pixelnetica.support.Tag
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 // Partial page id. Don't confuse with Page.Id!
 data class PageId(
@@ -70,17 +71,6 @@ data class PageOriginalStatus(
         undefinedCutout,
         Page.ResetCutout.Reset,
         Page.RecognitionTask.Nothing,   // Clear recognition after each crop!
-    )
-}
-
-data class PageCompleteStatus(
-    @Embedded
-    val pageStatus: PageStatus,
-    val recognitionStatus: Int
-) {
-    constructor(page: Page): this(
-        PageStatus(page, Page.Status.Complete),
-        Page.RecognitionTask.Nothing,   // Clear recognition results after each processing
     )
 }
 
@@ -318,14 +308,6 @@ sealed class RecognizedText(
         val modified: ScanText,
     ): RecognizedText(id)
 
-    // Update both original and modified
-    class Recognized(
-        id: Page.Id,
-        val original: ScanText,
-        val modified: ScanText,
-    ): RecognizedText(id) {
-        constructor(id: Page.Id, text: ScanText): this(id, text, text)
-    }
 
     data object Undefined: RecognizedText(Page.Id.Undefined)
 }
@@ -361,7 +343,8 @@ data class ShareSessionId(
             INNER JOIN Complete ON ShareItem.sharePageId = Complete.completeId
             INNER JOIN Output ON ShareItem.sharePageId = Output.outputId
             LEFT JOIN Text ON ShareItem.sharePageId = Text.textId
-        WHERE Page.status = 'Output' AND Page.recognitionStatus < 2
+        WHERE Page.status = 'Output' AND (Page.recognitionStatus < 2 OR
+            (Page.recognitionStatus % 2 = 1 AND Page.recognitionJob = 'Recognize'))
     """
 )
 data class ShareItemState(
@@ -392,8 +375,8 @@ data class ShareItemState(
         SELECT shareSessionId AS pendingShareSessionId, COUNT(pageId) AS pendingCount
         FROM ShareSession
             INNER JOIN (SELECT shareItemId, sharePageId FROM ShareItem) ON shareSessionId = shareItemId
-            LEFT JOIN (SELECT pageId, status, recognitionStatus FROM Page) ON sharePageId = pageId
-                AND status != 'Output' OR recognitionStatus > 1
+            LEFT JOIN Page ON sharePageId = pageId AND (status != 'Output' OR
+                (recognitionStatus > 1 AND (recognitionStatus % 2 != 1 OR recognitionJob != 'Recognize')))
         GROUP BY shareSessionId
         """
 )
@@ -415,6 +398,15 @@ data class ShareSessionItems(
     )
     val items: List<ShareItemState>
 )
+
+data class ViewerPage(
+    val status: Page.Status,
+    val revision: Int,
+    val orientation: ScanOrientation,
+    @Embedded val file: DataFile?,
+) {
+    val isFinished get() = status.isAtLeast(Page.Status.Complete)
+}
 
 @Dao
 interface EasyScanDao {
@@ -485,6 +477,22 @@ interface EasyScanDao {
 
     @Query(
         """
+        SELECT status, statusCount AS revision, orientation, DataFile.*
+        FROM PageState
+        LEFT JOIN DataFile ON fileId = CASE status
+            WHEN 'Input' THEN inputImageFileId
+            WHEN 'Original' THEN originalImageFileId
+            WHEN 'Pending' THEN pendingImageFileId
+            WHEN 'Complete' THEN completeImageFileId
+            WHEN 'Output' THEN completeImageFileId
+        END
+        WHERE pageId = :pageId LIMIT 1
+        """
+    )
+    fun queryViewerPage(pageId: Page.Id): Flow<ViewerPage?>
+
+    @Query(
+        """
             SELECT * FROM Page WHERE pageId IN (:pageIds)
         """
     )
@@ -507,9 +515,6 @@ interface EasyScanDao {
     suspend fun updatePageOriginal(item: PageOriginalStatus)
 
     @Update(entity = Page::class)
-    suspend fun updatePageComplete(item: PageCompleteStatus)
-
-    @Update(entity = Page::class)
     suspend fun failedPage(pageFailedStatus: PageFailedStatus)
 
     @Update(entity = Page::class)
@@ -519,8 +524,15 @@ interface EasyScanDao {
     suspend fun updatePageDetectedOrientation(detectedOrientation: DetectedOrientation)
 
     @Transaction
-    suspend fun setPageOrientation(pageId: Page.Id, orientation: ScanOrientation) {
-        updatePageOrientation(PageOrientation(pageId, orientation))
+    suspend fun setPageOrientation(pageId: Page.Id, orientation: ScanOrientation, explicitCropRotation: Boolean) {
+        val previous = getPage(pageId, Page.Status.entries.toSet()) ?: return
+        if (previous.orientation == orientation && !explicitCropRotation) return
+        if (previous.orientation != orientation) invalidateRecognition(pageId)
+        if (explicitCropRotation) {
+            updatePageDetectedOrientation(DetectedOrientation(pageId, orientation))
+        } else {
+            updatePageOrientation(PageOrientation(pageId, orientation))
+        }
         // Rebuild output when orientation is changes
         ensurePageStatus(pageId, Page.Status.Complete)
     }
@@ -892,12 +904,20 @@ interface EasyScanDao {
 
     @Transaction
     suspend fun setPageShadows(pageId: Page.Id, shadows: Boolean) {
+        val previous = getPage(pageId, Page.Status.entries.toSet()) ?: return
+        val task = previous.recognitionTask
+        task.modifiedText?.close()
+        if (previous.strongShadows == shadows) return
+        settleRecognition(pageId, task.hasSavedText)
         setPageShadows(PageStrongShadows(pageId, shadows))
         ensurePageStatus(pageId, Page.Status.Pending)
     }
 
     @Transaction
     suspend fun setPageProfile(pageId: Page.Id, profileType: RefineFeature.Profile.Type) {
+        val previous = getPage(pageId, Page.Status.entries.toSet()) ?: return
+        if (previous.profileType == profileType) return
+        settleRecognition(pageId, previous.recognitionTask.hasSavedText)
         setPageProfile(PageProfileType(pageId, profileType))
         ensurePageStatus(pageId, Page.Status.Pending)
     }
@@ -906,9 +926,23 @@ interface EasyScanDao {
     suspend fun updatePageCutout(pageCutout: PageCutout)
 
     @Transaction
-    suspend fun setPageCutout(pageId: Page.Id, cutout: ScanCutout, orientation: ScanOrientation) {
+    suspend fun setPageCutout(
+        pageId: Page.Id, cutout: ScanCutout, orientation: ScanOrientation, rotated: Boolean,
+    ): Int {
+        val page = checkNotNull(getPage(pageId, Page.Status.Input.required()))
+        if (page.cutout == cutout && page.orientation == orientation && !rotated) return page.statusCount
+        invalidateRecognition(pageId)
         updatePageCutout(PageCutout(pageId, cutout, orientation))
+        if (rotated) updatePageDetectedOrientation(DetectedOrientation(pageId, orientation))
         ensurePageStatus(pageId, Page.Status.Input)
+        return checkNotNull(getPage(page.id, Page.Status.Input.required())).statusCount
+    }
+
+    @Transaction
+    suspend fun failMissingViewerFile(pageId: Page.Id, expected: ViewerPage, message: String) {
+        if (queryViewerPage(pageId).first() == expected) {
+            getPage(pageId, setOf(expected.status))?.let { failedPage(PageFailedStatus(it, message)) }
+        }
     }
 
     @Query(
@@ -918,17 +952,62 @@ interface EasyScanDao {
     )
     suspend fun getPageText(pageId: Page.Id): Text?
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun tryInsertText(text: Text)
+    @Upsert
+    suspend fun storeText(text: Text)
+
+    @Query("""
+        SELECT Text.recognitionId AS resultId, Text.recognitionProfile, Text.recognitionShadows,
+            Complete.completedProfile, Complete.completedShadows, Complete.completeImageFileId AS completedImage,
+            COALESCE(Text.acknowledgedProfiles, 0) AS acknowledgedProfiles, Page.recognitionStatus, Page.status,
+            CASE WHEN Page.recognitionStatus > 1 AND Page.recognitionJob = 'Recognize'
+                THEN Page.recognitionGeneration END AS activeRecognitionGeneration
+        FROM Page LEFT JOIN Text ON Page.pageId = Text.textId
+        LEFT JOIN Complete ON Page.pageId = Complete.completeId
+        WHERE Page.pageId = :pageId
+    """)
+    fun queryTextProfile(pageId: Page.Id): Flow<TextProfile?>
+
+    @Query("""
+        UPDATE Text SET acknowledgedProfiles = acknowledgedProfiles | :flag
+        WHERE textId = :pageId AND recognitionId = :resultId
+          AND EXISTS (SELECT 1 FROM Complete WHERE completeId = :pageId AND completeImageFileId = :imageId)
+    """)
+    suspend fun acknowledgeTextProfile(pageId: Page.Id, resultId: String, imageId: Long, flag: Int)
+
+    @Transaction
+    suspend fun saveTextDraft(pageId: Page.Id, resultId: String?, modified: ScanText): Boolean {
+        val current = queryTextProfile(pageId).first() ?: return false
+        if (!current.hasSavedText || current.resultId != resultId) return false
+        updateText(RecognizedText.Modified(pageId, modified))
+        if (current.busy) settleRecognition(pageId, true)
+        return true
+    }
+
+    @Transaction
+    suspend fun requestEditorRecognition(pageId: Page.Id, initialOnly: Boolean = false) {
+        val current = queryTextProfile(pageId).first() ?: return
+        if (!current.canRefresh || (initialOnly && current.recognitionStatus != Page.RecognitionTask.Nothing)) return
+        startRecognition(pageId, Page.RecognitionTask.Job.Recognize, null, null)
+    }
+
+    @Transaction
+    suspend fun cancelEditorRecognition(pageId: Page.Id, generation: Long) {
+        val current = queryTextProfile(pageId).first() ?: return
+        if (current.activeRecognitionGeneration != generation) return
+        startRecognition(pageId, Page.RecognitionTask.Job.Cancel, null, null)
+    }
+
+    @Query("DELETE FROM Text WHERE textId = :pageId")
+    suspend fun deleteText(pageId: Page.Id)
+
+    @Query("SELECT * FROM Complete WHERE completeId = :pageId")
+    suspend fun getComplete(pageId: Page.Id): Complete?
 
     // Update only modified text
     @Update(entity = Text::class)
     suspend fun updateText(modified: RecognizedText.Modified)
 
     // Update both original and modified
-    @Update(entity = Text::class)
-    suspend fun updateText(recognized: RecognizedText.Recognized)
-
     @Upsert
     suspend fun updateRecognition(progress: Recognition)
 
@@ -936,57 +1015,66 @@ interface EasyScanDao {
     suspend fun updatePageRecognitionTask(pageRecognitionTask: PageRecognitionTask)
 
     @Transaction
-    suspend fun resetPageText(pageId: Page.Id) {
-        // Keep existing text. The insert serializes the empty text by value,
-        // so the temporary native holder is released right away.
-        ScanText().use { empty ->
-            tryInsertText(Text(pageId, empty, empty))
-        }
-
-        // Cleanup progress
+    suspend fun settleRecognition(pageId: Page.Id, ready: Boolean) {
+        val task = queryRecognitionTask(pageId).first()?.task ?: return
+        task.modifiedText?.close()
+        updatePageRecognitionTask(PageRecognitionTask(pageId,
+            Page.RecognitionTask(ready).copy(generation = task.generation + 1)))
         updateRecognition(Recognition(pageId))
     }
+
     @Transaction
-    suspend fun updateTexts(list: List<RecognizedText>) = list.forEach { text ->
-        // Select between ready and nothing
-        val ready = when (text) {
-            is RecognizedText.Cancelled -> {
-                // Keep previous recognized text
-                getPageText(text.id)?.original?.isTextReady == true
-            }
+    suspend fun invalidateRecognition(pageId: Page.Id) {
+        deleteText(pageId)
+        settleRecognition(pageId, false)
+    }
 
-            is RecognizedText.Cleared -> {
-                // The update serializes the empty text by value, so the
-                // temporary native holder is released right away.
-                ScanText().use { empty ->
-                    updateText(RecognizedText.Recognized(text.id, empty, empty))
-                }
-                false
-            }
-
-            is RecognizedText.Modified -> {
-                updateText(text)
-                text.modified.isReady
-            }
-
-            is RecognizedText.Recognized -> {
-                updateText(text)
-                text.original.isReady
-            }
-
-            is RecognizedText.Undefined -> false
+    suspend fun ownsRecognition(request: PageComplete): Boolean {
+        val page = getPage(request.page.id, Page.Status.Complete.required()) ?: return false
+        val task = page.recognitionTask
+        return try {
+            task.isPending && task.generation == request.page.recognitionTask.generation &&
+                getComplete(page.id)?.completeImageFileId == request.complete.completeImageFileId &&
+                page.orientation == request.page.orientation
+        } finally {
+            task.modifiedText?.close()
         }
+    }
 
-        // Update recognition task as ready or nothing
-        updatePageRecognitionTask(
-            PageRecognitionTask(
-                text.id,
-                Page.RecognitionTask(ready)
-            )
-        )
+    @Transaction
+    suspend fun commitRecognitionProgress(request: PageComplete, progress: Recognition) {
+        if (ownsRecognition(request)) updateRecognition(progress)
+    }
 
-        // Cleanup progress
-        updateRecognition(Recognition(text.id))
+    @Transaction
+    suspend fun finishRecognition(request: PageComplete, result: ScanText?): Boolean {
+        if (!ownsRecognition(request)) return false
+        val page = request.page
+        val task = page.recognitionTask
+        var ready = task.hasSavedText
+        when (task.job) {
+            Page.RecognitionTask.Job.Cancel -> Unit
+            Page.RecognitionTask.Job.Clear -> {
+                deleteText(page.id)
+                ready = false
+            }
+            Page.RecognitionTask.Job.Modify -> {
+                if (ready) updateText(RecognizedText.Modified(page.id, checkNotNull(task.modifiedText)))
+            }
+            Page.RecognitionTask.Job.Recognize -> {
+                if (result?.isTextReady == true) {
+                    storeText(Text(page.id, result, result, request.complete.completedProfile,
+                        java.util.UUID.randomUUID().toString(), recognitionShadows = request.complete.completedShadows))
+                    ready = true
+                } else if (!ready && result?.isReady == true) {
+                    // Preserve the terminal empty result for an initial OCR attempt.
+                    storeText(Text(page.id, result, result))
+                    ready = true
+                }
+            }
+        }
+        settleRecognition(page.id, ready)
+        return true
     }
 
     @Query(
@@ -1020,7 +1108,7 @@ interface EasyScanDao {
         """
             SELECT Text.original 
                 FROM Page INNER JOIN Text ON pageId = textId 
-                AND textId = :pageId AND recognitionStatus = 1
+                AND textId = :pageId AND recognitionStatus % 2 = 1
             LIMIT 1
         """
     )
@@ -1030,7 +1118,7 @@ interface EasyScanDao {
         """
             SELECT Text.modified 
                 FROM Page INNER JOIN Text ON pageId = textId 
-                AND textId = :pageId AND recognitionStatus = 1
+                AND textId = :pageId AND recognitionStatus % 2 = 1
             LIMIT 1
         """
     )
@@ -1043,7 +1131,8 @@ interface EasyScanDao {
                 recognitionStatus,
                 recognitionJob,
                 recognitionLanguages,
-                recognitionModifiedText
+                recognitionModifiedText,
+                recognitionGeneration
         FROM Page WHERE pageId = :pageId
         """
     )
@@ -1058,7 +1147,8 @@ interface EasyScanDao {
                 recognitionJob = :job,
                 recognitionLanguages = :languages,
                 recognitionModifiedText = :modified,
-                recognitionStatus = recognitionStatus + 2
+                recognitionStatus = recognitionStatus % 2 + 2,
+                recognitionGeneration = recognitionGeneration + 1
             WHERE pageId = :pageId
         """
     )
@@ -1194,7 +1284,8 @@ interface EasyScanDao {
                         JOIN Page ON sharePageId = pageId
                     WHERE shareItemId = shareSessionId
                         AND Page.status != 'Invalid'
-                        AND (Page.status != 'Output' OR Page.recognitionStatus > 1)
+                        AND (Page.status != 'Output' OR (Page.recognitionStatus > 1 AND
+                            (Page.recognitionStatus % 2 != 1 OR Page.recognitionJob != 'Recognize')))
                 )
         """
     )

@@ -3,8 +3,17 @@
     <string name="add_from_album" tools:ignore="MissingTranslation">Add from Gallery</string>
     <string name="share_all_pages" tools:ignore="MissingTranslation">Share all pages</string>
     <string name="action_settings" tools:ignore="MissingTranslation">Settings</string>
+    <string name="autoshot_delay" tools:ignore="MissingTranslation">AutoShot Delay</string>
+    <string name="autoshot_delay_summary" tools:ignore="MissingTranslation">%1$s s</string>
+    <string name="autoshot_delay_explanation" tools:ignore="MissingTranslation">The delay starts when the document is ready and applies the next time you open the camera.</string>
+    <string name="autoshot_delay_seconds" tools:ignore="MissingTranslation">Seconds</string>
+    <string name="autoshot_delay_range" tools:ignore="MissingTranslation">Enter 0 to 10 seconds with up to three decimal places.</string>
+    <string name="autoshot_delay_settings_unavailable" tools:ignore="MissingTranslation">Couldn’t access camera settings. Please try again.</string>
     <string name="fab_desc" tools:ignore="MissingTranslation">Scan document with camera</string>
     <string name="loading" tools:ignore="MissingTranslation">Loading…</string>
+    <string name="page_applying_crop">Applying crop…</string>
+    <string name="page_crop_save_failed">Couldn’t save the crop.</string>
+    <string name="page_preview_render_failed">Couldn’t display the page preview.</string>
     <string name="analyze">Analyzing…</string>
     <string name="recognize">Recognizing…</string>
     <string name="read_empty_text">Can\'t find any text on this page.</string>
@@ -15,6 +24,7 @@
     <string name="page_unavailable_message" tools:ignore="MissingTranslation">The image for this page is no longer on the device, so the page cannot be opened. You can delete the page, or leave it in the list for now.</string>
     <string name="page_unavailable_cancel" tools:ignore="MissingTranslation">Cancel</string>
     <string name="share_unavailable_pages" tools:ignore="MissingTranslation">One or more of the selected pages cannot be exported, because their images are no longer on the device. Remove those pages from the selection, or delete them, and try again.</string>
+    <string name="share_export_failed" tools:ignore="MissingTranslation">The document could not be exported.\n%1$s</string>
     <string name="page_list_page_initial_title" translatable="false">@string/loading</string>
     <string name="page_list_page_source_title" tools:ignore="MissingTranslation">Cropping…</string>
     <string name="page_list_page_pending_title" tools:ignore="MissingTranslation">Processing…</string>
@@ -90,6 +100,12 @@
 
     <string name="page_recognize_text" tools:ignore="MissingTranslation">Recognize text</string>
 
+    <string name="settings_back" tools:ignore="MissingTranslation">Back</string>
+    <string name="settings_more_options" tools:ignore="MissingTranslation">More options</string>
+    <string name="settings_save" tools:ignore="MissingTranslation">Save</string>
+    <string name="settings_about_easyscan" tools:ignore="MissingTranslation">About EasyScan</string>
+    <string name="settings_section_appearance" tools:ignore="MissingTranslation">Appearance</string>
+    <string name="settings_section_scanning_export" tools:ignore="MissingTranslation">Scanning and export</string>
     <string name="settings_change_app_theme" tools:ignore="MissingTranslation">Application theme</string>
     <string name="action_app_theme_auto" tools:ignore="MissingTranslation">Auto</string>
     <string name="action_app_theme_light" tools:ignore="MissingTranslation">Light</string>
@@ -104,7 +120,7 @@
     <string name="settings_pdf_image_compression_medium" tools:ignore="MissingTranslation">Medium</string>
     <string name="settings_pdf_image_compression_high" tools:ignore="MissingTranslation">High</string>
     <string name="settings_pdf_image_compression_extreme" tools:ignore="MissingTranslation">Extreme</string>
-    <string name="about_message" tools:ignore="MissingTranslation" translatable="false">%1$s&lt;br&gt;Version %2$s&lt;br&gt;More on &lt;a href=&quot;https://www.pixelnetica.com/products/document-scanning-sdk/document-scanner-sdk.html?utm_source=EasyScan&amp;utm_medium=app-android&amp;utm_campaign=scr-about&amp;utm_content=dssdk-overview&quot;&gt;Pixelnetica DSSDK&lt;/a&gt;</string>
+    <string name="about_message" tools:ignore="MissingTranslation" translatable="false">%1$s&lt;br&gt;App: %2$s&lt;br&gt;SDK: %3$s&lt;br&gt;More on &lt;a href=&quot;https://www.pixelnetica.com/products/document-scanning-sdk/document-scanner-sdk.html?utm_source=EasyScan&amp;utm_medium=app-android&amp;utm_campaign=scr-about&amp;utm_content=dssdk-overview&quot;&gt;Pixelnetica DSSDK&lt;/a&gt;</string>
 
     <string name="licence_dialog_title" tools:ignore="MissingTranslation">Check Licence</string>
     <string name="licence_dialog_validate_png" tools:ignore="MissingTranslation" translatable="false">PNG</string>
@@ -117,6 +133,5 @@
 
     <!-- To demonstrate resource overloading -->
     <!-- Don't forget overload for all supported languages -->
-    <string name="px_camera_find_corners_delay">EasyScan is waiting for the next page for %1$3.1f sec.</string>
 
 </resources>

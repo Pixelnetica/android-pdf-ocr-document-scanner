@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -42,12 +44,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import com.pixelnetica.camera.CameraContract
 import com.pixelnetica.composable.painterDrawables
 import com.pixelnetica.composable.rememberDrawable
 import com.pixelnetica.easyscan.R
 import com.pixelnetica.easyscan.AppTagger
 import com.pixelnetica.easyscan.ui.TestTags
+import com.pixelnetica.easyscan.ui.theme.LocalAppChrome
+import com.pixelnetica.easyscan.ui.theme.appBarIconButtonColors
+import com.pixelnetica.easyscan.ui.theme.appTopBarColors
+import com.pixelnetica.easyscan.ui.rememberEasyScanCamera
+import com.pixelnetica.easyscan.ui.viewitem.PageViewId
 import com.pixelnetica.easyscan.ui.viewitem.PageViewProfile
 import com.pixelnetica.easyscan.analytics.AnalyticsEditorTrigger
 import com.pixelnetica.easyscan.analytics.AnalyticsEvent
@@ -66,10 +72,11 @@ fun PageSliderScreen(
         emptyList<PageSliderViewModel.PageContent>()
     }
 
-    val pages by viewModel.pageContent.collectAsStateWithLifecycle(initialPages)
+    val pages by viewModel.pageContent.collectAsStateWithLifecycle()
     val showPageId by viewModel.showPageId.collectAsStateWithLifecycle()
 
-    val pagerState = rememberPagerState {
+    val initialPage = pages.indexOfFirst { it.asViewId() == showPageId }.coerceAtLeast(0)
+    val pagerState = rememberPagerState(initialPage = initialPage) {
         pages.size
     }
 
@@ -96,43 +103,43 @@ fun PageSliderScreen(
 
     val pageProfile = currentPage?.profile?.collectAsStateWithLifecycle(null)
 
-    // Cropping, text recognition and sharing all open a screen that waits for
-    // this page's image, so they are offered only once there is one. Asking
-    // whether the image is here - rather than whether the page is known to be
-    // broken - covers the gap while a freshly swiped-to page is still
-    // resolving, when nothing is known about it yet and the answer to "is it
-    // broken" is a premature no.
-    // Keyed on the page itself. Collecting a flow that changes underneath keeps
-    // the last value it produced until the new one arrives, so without the key
-    // the picture belonging to the page just swiped away from would answer for
-    // the page swiped to - and for that moment a page with no image would look
-    // as though it had one.
-    val hasPageImage = currentPage?.let { page ->
+    val display = currentPage?.let { page ->
+        SideEffect { viewModel.selectPage(page) }
         key(page.asKey()) {
-            page.pagePicture.collectAsStateWithLifecycle().value.picture != null
+            page.preview.display.collectAsStateWithLifecycle().value
         }
-    } == true
+    }
+    val hasPageImage = display?.frame != null && !display.unavailable
+    val canUsePageImage = display?.actionable == true
 
     // Profile Menu
     val showProfileMenu = remember {
         mutableStateOf(false)
     }
 
+    // The launcher keys on the contract it is given, so a contract built
+    // inline is a new one on every recomposition and the launcher is
+    // re-registered each time. One contract, remembered, is what the launcher
+    // expects.
+    val context = LocalContext.current
     val imagePicker = rememberLauncherForActivityResult(
-        contract = ImagePicker.create(LocalContext.current)) { uriList ->
+        contract = remember(context) { ImagePicker.create(context) }) { uriList ->
         //When the user has selected a photo, its URI is returned here
         viewModel.insertNewPages(currentPage, uriList)
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = CameraContract()
+    val openCamera = rememberEasyScanCamera(
+        onLaunch = { AppAnalytics.log(AnalyticsEvent.ScanStarted(AnalyticsSource.CAMERA)) },
     ) { uriList ->
         viewModel.insertNewPages(currentPage, uriList)
     }
 
+    val chrome = LocalAppChrome.current
+    val actionColors = appBarIconButtonColors()
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = appTopBarColors(),
                 navigationIcon = {
                     IconButton(
                         onClick = { navController.popBackStack() },
@@ -156,10 +163,8 @@ fun PageSliderScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = {
-                            AppAnalytics.log(AnalyticsEvent.ScanStarted(AnalyticsSource.CAMERA))
-                            cameraLauncher.launch(CameraContract.CameraParams())
-                        },
+                        onClick = openCamera,
+                        colors = actionColors,
                         enabled = currentPage != null || pages.isEmpty()
                     ) {
                         Icon(
@@ -173,6 +178,7 @@ fun PageSliderScreen(
                             AppAnalytics.log(AnalyticsEvent.ScanStarted(AnalyticsSource.GALLERY))
                             imagePicker.launch(Unit)
                         },
+                        colors = actionColors,
                         enabled = currentPage != null || pages.isEmpty()
                     ) {
                         Icon(
@@ -183,11 +189,12 @@ fun PageSliderScreen(
 
                     IconButton(
                         onClick = {
-                            currentPage?.let {
+                            currentPage?.takeIf { it.preview.display.value.actionable }?.let {
                                 navController.navigate("sharePages/${it.asArg()}")
                             }
                         },
-                        enabled = currentPage != null && hasPageImage,
+                        colors = actionColors,
+                        enabled = canUsePageImage,
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_share),
@@ -202,6 +209,7 @@ fun PageSliderScreen(
                                   }
 
                         },
+                        colors = actionColors,
                         enabled = currentPage != null,
                     ) {
                         Icon(
@@ -212,7 +220,7 @@ fun PageSliderScreen(
 
                     IconButton(onClick = {
                         currentPage?.deletePage()
-                    }, enabled = currentPage != null) {
+                    }, colors = actionColors, enabled = currentPage != null) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_trash_bin),
                             contentDescription = stringResource(id = R.string.page_delete),
@@ -222,7 +230,7 @@ fun PageSliderScreen(
             )
         },
         bottomBar = {
-            BottomAppBar {
+            BottomAppBar(containerColor = chrome.bar, contentColor = chrome.onBar) {
                 Spacer(modifier = Modifier.weight(0.5F, true))
 
                 IconButton(
@@ -230,6 +238,7 @@ fun PageSliderScreen(
                         currentPage?.rotatePage()
                     },
                     enabled = currentPage != null,
+                    colors = actionColors,
                     modifier = Modifier.testTag(TestTags.SLIDER_ROTATE),
                 ) {
                     Icon(
@@ -251,6 +260,7 @@ fun PageSliderScreen(
                         }
                     },
                     enabled = currentPage != null && hasPageImage,
+                    colors = actionColors,
                     modifier = Modifier.testTag(TestTags.SLIDER_CROP),
                 ) {
                     Icon(
@@ -266,6 +276,7 @@ fun PageSliderScreen(
                         showProfileMenu.value = true
                               },
                     enabled = pageProfile?.value != null,
+                    colors = actionColors,
                     modifier = Modifier.testTag(TestTags.SLIDER_PROFILE),
                 ) {
                     when (pageProfile?.value?.profile) {
@@ -315,11 +326,12 @@ fun PageSliderScreen(
 
                 IconButton(
                     onClick = {
-                        currentPage?.let {
+                        currentPage?.takeIf { it.preview.display.value.actionable }?.let {
                             navController.navigate("pageText/${it.asArg()}")
                         }
                     },
-                    enabled = hasPageImage,
+                    enabled = canUsePageImage,
+                    colors = actionColors,
                     modifier = Modifier.testTag(TestTags.SLIDER_OCR),
                 ) {
                     Icon(
@@ -346,14 +358,7 @@ fun PageSliderScreen(
             )
         }
 
-        // Normal scroll to show position
-        LaunchedEffect(showPosition) {
-            if (showPosition != -1) {
-                pagerState.scrollToPage(showPosition)
-                // Don't scroll again to start page
-                viewModel.resetShowPage()
-            }
-        }
+        RequestViewerPage(pagerState, showPageId, showPosition, viewModel::consumeShowPage)
 
         // Show placeholder image
         if (pages.isEmpty()) {
@@ -534,3 +539,19 @@ fun ProfileMenu(
 }
 
 internal object Logger: Tag by AppTagger("PageSliderScreen")
+@Composable
+internal fun RequestViewerPage(
+    pagerState: PagerState,
+    pageId: PageViewId,
+    position: Int,
+    consume: (PageViewId) -> Unit,
+) {
+    LaunchedEffect(pageId, position) {
+        if (position >= 0) {
+            // The request is applied during the pager's next measure, including when the
+            // item at this numeric position has a different key after an insertion.
+            pagerState.requestScrollToPage(position)
+            consume(pageId)
+        }
+    }
+}

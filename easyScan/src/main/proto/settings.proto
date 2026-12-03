@@ -51,4 +51,5 @@ message AppSettings {
     EXTREME = 4;
   }
   ImageCompression image_compression = 7;
+  optional int32 auto_shot_delay_millis = 8;
 }

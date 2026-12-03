@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="loading">正在加载…</string>
+    <string name="page_applying_crop">正在应用裁剪…</string>
+    <string name="page_crop_save_failed">无法保存裁剪结果。</string>
+    <string name="page_preview_render_failed">无法显示页面预览。</string>
     <string name="analyze">正在分析…</string>
     <string name="recognize">正在识别</string>
     <string name="read_empty_text">无法在此页面上找到任何文本。</string>

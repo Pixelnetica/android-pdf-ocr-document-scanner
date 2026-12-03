@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pixelnetica.easyscan.AppTagger
+import com.pixelnetica.easyscan.data.DataFile
 import com.pixelnetica.easyscan.data.EasyScanRepository
 import com.pixelnetica.easyscan.data.Page
 import com.pixelnetica.easyscan.data.PageState
@@ -19,7 +20,6 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.components.ViewModelComponent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.scopes.ViewModelScoped
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,7 +29,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Named
 
@@ -43,6 +42,7 @@ class CropScreenViewModel @Inject constructor(
 
     private data class PageContent(
         val picture: ScanPicture?,
+        val inputFile: DataFile.Id?,
         val orientation: ScanOrientation?,
         val imageCutout: ScanCutout?,
         val inputCutout: ScanCutout?,
@@ -51,10 +51,11 @@ class CropScreenViewModel @Inject constructor(
     ) {
         constructor(
             picture: ScanPicture?,
+            inputFile: DataFile.Id?,
             orientation: ScanOrientation?,
             imageCutout: ScanCutout?,
             inputCutout: ScanCutout?,
-            ) : this(picture, orientation, imageCutout, inputCutout, imageCutout, orientation)
+            ) : this(picture, inputFile, orientation, imageCutout, inputCutout, imageCutout, orientation)
         fun rotate(clockwise: Boolean): PageContent =
             copy(
                 orientation =
@@ -88,9 +89,24 @@ class CropScreenViewModel @Inject constructor(
         // Query repository updates
         repository.queryPagePictureState(pageId, false, Page.Status.Input).map { state: PageState ->
             pageInvalid.value = state.page.status == Page.Status.Invalid
-            PageContent(state.picture, state.page.orientation, state.page.cutout, state.input?.inputCutout)
-        }.onEach { pageContent: PageContent ->
-            emit(pageContent)
+            PageContent(
+                state.picture, state.input?.inputImageFileId, state.page.orientation,
+                state.page.cutout, state.input?.inputCutout,
+            )
+        }.onEach { incoming: PageContent ->
+            val draft = value
+            if (!pageInvalid.value && draft?.picture != null && incoming.picture != null &&
+                draft.inputFile == incoming.inputFile
+            ) {
+                incoming.picture.close()
+                value = incoming.copy(
+                    picture = draft.picture,
+                    imageCutout = if (draft.imageCutout != draft.originCutout) draft.imageCutout else incoming.imageCutout,
+                    orientation = if (draft.orientation != draft.originOrientation) draft.orientation else incoming.orientation,
+                )
+            } else {
+                value = incoming
+            }
         }.launchIn(viewModelScope)
     }
 
@@ -143,60 +159,42 @@ class CropScreenViewModel @Inject constructor(
 
 
     fun rotatePage(clockwise: Boolean) {
-        viewModelScope.launch {
-            pageContent.emit(
-                pageContent.value?.rotate(clockwise)
-            )
-        }
+        pageContent.value = pageContent.value?.rotate(clockwise)
     }
-
 
     fun revertCutout(expand: Boolean) {
-        viewModelScope.launch {
-            pageContent.emit(
-                pageContent.value?.revertCutout(expand)
-            )
-        }
+        pageContent.value = pageContent.value?.revertCutout(expand)
     }
-
 
     fun changeCutout(cutout: ScanCutout?) {
-        viewModelScope.launch {
-            pageContent.emit(
-                pageContent.value?.changeCutout(cutout)
-            )
-        }
+        pageContent.value = pageContent.value?.changeCutout(cutout)
     }
 
+    internal var onCropStarted: ((Page.Id) -> ((Result<Int>) -> Unit))? = null
+    private var departed = false
 
-    /**
-     * Persist whatever the user changed on this screen.
-     *
-     * Called from the crop screen as it leaves composition, which is the one
-     * moment that reliably marks the user departing. The write itself is
-     * deliberately detached from this view model's scope: leaving is exactly
-     * when that scope is being cancelled, so a save tied to it would be racing
-     * its own teardown.
-     */
     fun acceptChanges() {
-        // Null-safe
-        pageContent.value?.let { pageContent: PageContent ->
-            if (pageContent.imageCutout != null && pageContent.orientation != null) {
-                viewModelScope.launch(NonCancellable) {
-                    if (pageContent.imageCutout != pageContent.originCutout) {
-                        repository.setPageCutout(
-                            pageId,
-                            pageContent.imageCutout,
-                            pageContent.orientation
-                        )
-                    } else if (pageContent.orientation != pageContent.originOrientation) {
-                        repository.setPageOrientation(pageId, pageContent.orientation)
-                    }
-                }
-            }
+        if (departed) return
+        departed = true
+        if (pageInvalid.value) return
+        val draft = pageContent.value ?: return
+        val cutout = draft.imageCutout ?: return
+        val orientation = draft.orientation ?: return
+        val rotated = orientation != draft.originOrientation
+        if (cutout != draft.originCutout) {
+            val snapshot = cutout.writeBytes(false)
+            val onSaved = onCropStarted?.invoke(pageId) ?: {}
+            repository.setPageCutout(pageId, snapshot, orientation, rotated, onSaved)
+        } else if (rotated) {
+            repository.setPageOrientation(pageId, orientation)
         }
     }
 
+    override fun onCleared() {
+        acceptChanges()
+        onCropStarted = null
+        super.onCleared()
+    }
 
     companion object : Tag by AppTagger("CutoutScreenViewModel")
 }

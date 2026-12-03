@@ -38,7 +38,6 @@
     <string name="page_delete">Seite löschen</string>
     <string name="settings_dynamic_colors">Dynamische Farben</string>
     <string name="licence_dialog_validation_failed">Fehlgeschlagen</string>
-    <string name="px_camera_find_corners_delay">EasyScan wartet %1$3.1f Sek. auf die nächste Seite.</string>
     <string name="settings_pdf_image_compression_extreme">Extrem</string>
     <string name="settings_pdf_image_compression_high">Hoch</string>
     <string name="page_props_paper_orientation_portrait">Hochformat</string>
@@ -47,6 +46,9 @@
     <string name="btn_read_languages">Sprachen</string>
     <string name="fab_desc">Dokument mit Kamera scannen</string>
     <string name="loading">Wird geladen…</string>
+    <string name="page_applying_crop">Zuschnitt wird angewendet…</string>
+    <string name="page_crop_save_failed">Der Zuschnitt konnte nicht gespeichert werden.</string>
+    <string name="page_preview_render_failed">Die Seitenvorschau konnte nicht angezeigt werden.</string>
     <string name="analyze">Wird analysiert …</string>
     <string name="recognize">Erkennung</string>
     <string name="read_empty_text">Auf dieser Seite kann kein Text gefunden werden.</string>

@@ -64,6 +64,9 @@ object TestTags {
     const val SETTINGS_PDF_COMPRESSION = "settings_pdf_compression"
     const val SETTINGS_HIDDEN_TEXT = "settings_hidden_text"
     const val SETTINGS_LANGUAGES = "settings_languages"
+    const val SETTINGS_LIST = "settings_list"
+    const val SETTINGS_AUTO_SHOT_DELAY = "settings_auto_shot_delay"
+    const val SETTINGS_AUTO_SHOT_DELAY_INPUT = "settings_auto_shot_delay_input"
 
     // Page properties dialog
     const val PROPS_PAPER_SIZE = "props_paper_size"

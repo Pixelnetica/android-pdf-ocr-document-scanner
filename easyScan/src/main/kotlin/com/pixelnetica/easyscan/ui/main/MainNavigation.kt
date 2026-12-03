@@ -21,7 +21,10 @@ import com.pixelnetica.easyscan.ui.cropscreen.CropScreen
 import com.pixelnetica.easyscan.ui.pagelist.PageListScreen
 import com.pixelnetica.easyscan.ui.pageprops.PageProperties
 import com.pixelnetica.easyscan.ui.pagescreen.PageSliderScreen
-import com.pixelnetica.easyscan.ui.settings.SettingsDialog
+import com.pixelnetica.easyscan.ui.settings.ABOUT_EASYSCAN_ROUTE
+import com.pixelnetica.easyscan.ui.settings.SETTINGS_ROUTE
+import com.pixelnetica.easyscan.ui.settings.AboutEasyScanScreen
+import com.pixelnetica.easyscan.ui.settings.SettingsScreen
 import com.pixelnetica.easyscan.ui.pageunavailable.PageUnavailableDialog
 import com.pixelnetica.easyscan.ui.sharedialog.ShareDialog
 import com.pixelnetica.easyscan.ui.textscreen.LanguagesScreen
@@ -100,10 +103,22 @@ fun MainNavigation(navController: NavHostController = rememberNavController()) {
             PageProperties(navController = navController)
         }
 
-        dialog(
-            route = "settings",
-        ) {
-            SettingsDialog(navController = navController)
+        composable(SETTINGS_ROUTE) { entry ->
+            SettingsScreen(
+                onBack = {
+                    if (navController.currentBackStackEntry == entry) navController.popBackStack()
+                },
+                onLanguages = { navController.navigate("languagesScreen") { launchSingleTop = true } },
+                onAbout = { navController.navigate(ABOUT_EASYSCAN_ROUTE) { launchSingleTop = true } },
+            )
+        }
+
+        composable(ABOUT_EASYSCAN_ROUTE) { entry ->
+            AboutEasyScanScreen(
+                onBack = {
+                    if (navController.currentBackStackEntry == entry) navController.popBackStack()
+                },
+            )
         }
 
         dialog(

@@ -5,6 +5,8 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.pixelnetica.scanning.RefineFeature
+import com.pixelnetica.scanning.ScanOrientation
 import java.util.Date
 
 @Entity(
@@ -30,4 +32,8 @@ data class Complete(
      * Last modified data
      */
     val dateModified: Date = Date(),
+    val completedProfile: RefineFeature.Profile.Type? = null,
+    val completedShadows: Boolean? = null,
+    val completedOriginalFile: Long? = null,
+    val completedOrientation: ScanOrientation? = null,
     )

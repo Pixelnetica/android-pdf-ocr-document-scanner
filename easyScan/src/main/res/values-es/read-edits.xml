@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_read_refresh_edits">Cambios de texto sin guardar</string>
+    <string name="action_read_save_edits">Guardar cambios</string>
+    <string name="action_read_discard_recognize">Descartar y reconocer</string>
+    <string name="action_read_keep_editing">Seguir editando</string>
+    <string name="error_recognition">No se pudo reconocer el texto. Compruebe los idiomas seleccionados e inténtelo de nuevo.</string>
+    <string name="msg_read_edit_conflict">El texto guardado cambió mientras editabas. Tu borrador sigue disponible.</string>
+</resources>

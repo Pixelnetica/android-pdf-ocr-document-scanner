@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_read_refresh_edits">Modifiche al testo non salvate</string>
+    <string name="action_read_save_edits">Salva modifiche</string>
+    <string name="action_read_discard_recognize">Scarta e riconosci</string>
+    <string name="action_read_keep_editing">Continua a modificare</string>
+    <string name="error_recognition">Impossibile riconoscere il testo. Controlla le lingue selezionate e riprova.</string>
+    <string name="msg_read_edit_conflict">Il testo salvato è cambiato durante la modifica. La bozza è ancora disponibile.</string>
+</resources>

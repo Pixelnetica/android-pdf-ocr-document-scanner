@@ -28,6 +28,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import com.pixelnetica.easyscan.ui.TestTags
 import com.pixelnetica.support.defaultScrollbarConfig
@@ -44,6 +46,13 @@ fun NavDialog(
     title: String,
     content: @Composable ColumnScope.(NavController) -> Unit
 ) {
+    // The dialog's own back-stack entry. Two things can ask a dialog to close
+    // at almost the same moment - this button and the dismiss the system
+    // reports when the dialog window goes away - and whichever arrives second
+    // would otherwise pop a destination that is no longer on top, taking the
+    // screen behind the dialog with it.
+    val dialogEntry = LocalLifecycleOwner.current as? NavBackStackEntry
+
     Surface(
         // Dialogs render in their own window, so the tag-to-resource-id
         // exposure must be re-declared on the dialog root
@@ -51,6 +60,8 @@ fun NavDialog(
             .wrapContentHeight()
             .semantics { testTagsAsResourceId = true },
         shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier
@@ -77,7 +88,9 @@ fun NavDialog(
 
                 IconButton(
                     onClick = {
-                        navController.popBackStack()
+                        if (navController.currentBackStackEntry == dialogEntry) {
+                            navController.popBackStack()
+                        }
                     },
                     modifier = Modifier
                         .align(Alignment.CenterVertically)

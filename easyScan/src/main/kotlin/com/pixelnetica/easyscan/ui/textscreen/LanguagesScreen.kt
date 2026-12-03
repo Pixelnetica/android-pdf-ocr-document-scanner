@@ -42,7 +42,10 @@ fun LanguagesScreen(
                         onClick = { navController.popBackStack() },
                         modifier = Modifier.testTag(TestTags.NAV_BACK),
                     ) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
             )

@@ -65,6 +65,58 @@ val easyscanVersionName: String = (findProperty("easyscanVersionName") as String
     }
 } ?: libs.versions.pixelnetica.get()
 
+// Release signing. A sample application cannot ship a private signing key, so
+// the release build type falls back to the debug key AGP generates on every
+// machine: it builds and installs, and it is not a key any store will accept.
+// To sign with your own upload key, set all four of these environment
+// variables and build; leave them unset and you get the debug fallback with a
+// warning.
+//
+//   EASYSCAN_UPLOAD_STORE_FILE      path to the keystore
+//   EASYSCAN_UPLOAD_STORE_PASSWORD  its password
+//   EASYSCAN_UPLOAD_KEY_ALIAS       the key alias inside it
+//   EASYSCAN_UPLOAD_KEY_PASSWORD    that key's password
+//
+// Keeping them in the environment rather than in a properties file means no
+// keystore and no password ever lands in this repository.
+//
+// Setting only some of them, or naming a keystore that is not there, fails the
+// configuration instead of quietly producing a debug-signed release. The check
+// runs whenever Gradle configures this project - a debug build and an IDE sync
+// included, not only a release build - so a half-set environment is reported
+// the moment it is used, rather than at the end of a release build.
+fun uploadSigningVariable(name: String): String? =
+    providers.environmentVariable(name).orNull?.takeIf { it.isNotEmpty() }
+
+val uploadSigningVariables: Map<String, String?> = listOf(
+    "EASYSCAN_UPLOAD_STORE_FILE",
+    "EASYSCAN_UPLOAD_STORE_PASSWORD",
+    "EASYSCAN_UPLOAD_KEY_ALIAS",
+    "EASYSCAN_UPLOAD_KEY_PASSWORD"
+).associateWith { uploadSigningVariable(it) }
+
+val uploadKeystore: File? = when {
+    uploadSigningVariables.values.all { it == null } -> {
+        logger.warn("EasyScan release builds are signed with the debug key: the EASYSCAN_UPLOAD_* environment variables are not set")
+        null
+    }
+
+    uploadSigningVariables.values.any { it == null } -> {
+        val missing = uploadSigningVariables.filterValues { it == null }.keys.sorted()
+        throw GradleException(
+            "Incomplete EasyScan upload signing configuration: ${missing.joinToString(", ")} " +
+                "${if (missing.size == 1) "is" else "are"} not set. Set all four EASYSCAN_UPLOAD_* " +
+                "variables, or none of them to sign with the debug key."
+        )
+    }
+
+    else -> File(uploadSigningVariables.getValue("EASYSCAN_UPLOAD_STORE_FILE")!!).also {
+        if (!it.isFile) {
+            throw GradleException("EASYSCAN_UPLOAD_STORE_FILE names no keystore file: $it")
+        }
+    }
+}
+
 tasks.register("printVersionInfo") {
     description = "Prints the stamped version values as stable key=value lines"
     val name = easyscanVersionName
@@ -148,6 +200,19 @@ android {
         }
     }
 
+    signingConfigs {
+        // Created only when the four EASYSCAN_UPLOAD_* variables named above
+        // are all set; the release build type then uses it instead of debug.
+        uploadKeystore?.let { keystore ->
+            create("release") {
+                storeFile = keystore
+                storePassword = uploadSigningVariables.getValue("EASYSCAN_UPLOAD_STORE_PASSWORD")
+                keyAlias = uploadSigningVariables.getValue("EASYSCAN_UPLOAD_KEY_ALIAS")
+                keyPassword = uploadSigningVariables.getValue("EASYSCAN_UPLOAD_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             kotlin.target.compilerOptions.freeCompilerArgs.add("-Xdebug")
@@ -160,7 +225,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (uploadKeystore != null) "release" else "debug")
 
             manifestPlaceholders += mapOf("enableCrashReporting" to "true")
 
@@ -200,6 +265,9 @@ configurations.all {
 }
 
 dependencies {
+    // Keep the packaged path iterator compatible with 16 KB memory pages.
+    implementation(libs.androidx.graphics.path)
+
 
     if (embeddedScanningSdk) {
         // Implementations for different flavors
@@ -256,9 +324,11 @@ dependencies {
 
     // Local tests: jUnit, coroutines, Android runner
     testImplementation(libs.test.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 
     // Instrumented tests: jUnit rules and runners
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.espresso.core)
 }
+
 

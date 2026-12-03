@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_read_refresh_edits">Alterações de texto não guardadas</string>
+    <string name="action_read_save_edits">Guardar alterações</string>
+    <string name="action_read_discard_recognize">Descartar e reconhecer</string>
+    <string name="action_read_keep_editing">Continuar a editar</string>
+    <string name="error_recognition">Não foi possível reconhecer o texto. Verifique os idiomas selecionados e tente novamente.</string>
+    <string name="msg_read_edit_conflict">O texto guardado mudou durante a edição. O rascunho continua disponível.</string>
+</resources>

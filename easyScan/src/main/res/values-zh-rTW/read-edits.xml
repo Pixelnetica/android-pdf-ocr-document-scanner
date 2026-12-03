@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_read_refresh_edits">未儲存的文字修改</string>
+    <string name="action_read_save_edits">儲存修改</string>
+    <string name="action_read_discard_recognize">放棄並重新辨識</string>
+    <string name="action_read_keep_editing">繼續編輯</string>
+    <string name="error_recognition">無法辨識文字。請檢查所選語言並重試。</string>
+    <string name="msg_read_edit_conflict">編輯時已儲存的文字發生變更。草稿仍可使用。</string>
+</resources>

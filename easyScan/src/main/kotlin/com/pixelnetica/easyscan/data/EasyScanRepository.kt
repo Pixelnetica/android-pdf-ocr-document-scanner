@@ -39,10 +39,13 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -52,6 +55,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -122,7 +126,16 @@ interface EasyScanRepository {
 
     fun setPageOrientation (pageId: Page.Id, orientation: ScanOrientation)
 
-    fun setPageCutout(pageId: Page.Id, cutout: ScanCutout, orientation: ScanOrientation)
+    fun setPageCutout(
+        pageId: Page.Id,
+        cutout: ByteArray,
+        orientation: ScanOrientation,
+        rotated: Boolean,
+        onSaved: (Result<Int>) -> Unit,
+    )
+    fun queryViewerPage(pageId: Page.Id): Flow<ViewerPage?>
+    suspend fun isViewerFileAvailable(pageId: Page.Id, page: ViewerPage): Boolean
+    suspend fun renderViewerBitmap(file: DataFile, orientation: ScanOrientation): Bitmap
 
     fun queryOriginalPicture(pageId: Page.Id): Flow<ScanPicture?>
 
@@ -130,13 +143,20 @@ interface EasyScanRepository {
 
     fun queryRecognitionProgress(pageId: Page.Id): Flow<Int>
 
+    fun queryRecognitionFailures(pageId: Page.Id): Flow<Boolean>
+    fun queryTextProfile(pageId: Page.Id): Flow<TextProfile?>
+    suspend fun acknowledgeTextProfile(pageId: Page.Id, profile: TextProfile)
+    suspend fun saveTextDraft(pageId: Page.Id, resultId: String?, modified: ScanText): Boolean
+
+
     fun queryOriginalText(pageId: Page.Id): Flow<ScanText>
 
     fun queryModifiedText(pageId: Page.Id): Flow<ScanText>
 
     fun queryRecognitionTask(pageId: Page.Id): Flow<Page.RecognitionTask>
 
-    fun refreshRecognition(pageId: Page.Id, force: Boolean)
+    fun refreshRecognition(pageId: Page.Id, initialOnly: Boolean = false)
+    fun cancelRecognition(pageId: Page.Id, generation: Long)
 
     fun deleteRecognition(pageId: Page.Id)
 
@@ -152,6 +172,14 @@ interface EasyScanRepository {
     fun queryHasShareSessions(): Flow<Boolean>
 
     fun queryShareResult(): Flow<ShareResult>
+
+    /**
+     * Why the last export produced nothing, as the exception that stopped it.
+     * Writing a document goes through the file system and the SDK's writers,
+     * either of which can refuse, and a user who asked for a document is owed
+     * an answer when none arrives.
+     */
+    fun queryShareFailure(): Flow<String>
 
     fun queryPagePaperSize(pageId: Page.Id): Flow<Page.Paper.Predefined>
 
@@ -183,8 +211,9 @@ class DefaultEasyScanRepository @Inject constructor(
         log.e("Repository error ${error.message.orEmpty()}")
     }
 
-    override val coroutineContext: CoroutineContext
-        get() = Dispatchers.IO + SupervisorJob() + errorHandler
+    private val scope = RepositoryScope(errorHandler)
+
+    override val coroutineContext: CoroutineContext = scope.coroutineContext
 
     private val pagesDir: File by lazy {
         File(context.filesDir, PAGES_DIR).apply {
@@ -198,15 +227,39 @@ class DefaultEasyScanRepository @Inject constructor(
         }
     }
 
-    private fun makeShareFile(name: String) = File(shareDir, name).apply {
-        deleteOnExit()
-    }
+    private fun makeShareFile(name: String) = File(shareDir, name)
 
+    /**
+     * Removes the files of earlier exports, keeping [current].
+     *
+     * An exported file is handed to another application as a content URI, and
+     * that application reads it when it gets round to it - after the chooser
+     * is gone, sometimes after this one has been swapped out. So the newest
+     * export stays and the ones before it go, which is what keeps the cache
+     * directory from growing without ever pulling a file out from under the
+     * share that is being acted on.
+     */
+    private fun sweepShareFiles(current: List<File>) {
+        val keep = current.mapTo(mutableSetOf()) { it.name }
+        shareDir.listFiles()?.forEach { file ->
+            if (file.name !in keep) {
+                file.delete()
+            }
+        }
+    }
 
     private fun makeTmpImageFile(block: File.() -> Unit) =
         File.createTempFile("scpx-", ".png").apply {
-            deleteOnExit()
-            block()
+            try {
+                block()
+            } catch (error: Throwable) {
+                // A written file is renamed into the page store by withdraw().
+                // One that was never written has nothing to be renamed, and
+                // nothing else knows its name, so it goes now rather than
+                // waiting for a process exit that on Android rarely comes.
+                delete()
+                throw error
+            }
         }
 
     private fun DataFile.withdraw(file: File) = apply {
@@ -310,6 +363,11 @@ class DefaultEasyScanRepository @Inject constructor(
             ::loadPicture,
             missingFileMessage,
         )
+
+    private suspend fun ownedCompletePicture(state: ShareItemState): ScanPicture =
+        withPageFiles {
+            loadPicture(state.complete.completeImageFileId)
+        } ?: abortExportForMissingFile(state.page.id)
 
     /**
      * The page's file turned out to be gone while exporting it. Record that
@@ -523,6 +581,7 @@ class DefaultEasyScanRepository @Inject constructor(
                             )
                         )
 
+                        invalidateRecognition(page.id)
                         updatePageOriginal(
                             PageOriginalStatus(
                                 page = page,
@@ -567,76 +626,73 @@ class DefaultEasyScanRepository @Inject constructor(
             }
         }
     private class CompleteData(
-        val image: PictureFile,
-        val preview: PictureFile,
-    )
+        val image: File,
+        val preview: File,
+        val source: Page,
+        val originalFile: DataFile.Id,
+    ) {
+        fun discard() {
+            image.delete()
+            preview.delete()
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun lookupPendingPages() = easyScanDao
-        .queryPendingPages()
-        .filter { it.isNotEmpty() }
-        .map { list ->
-            list.map { pagePending ->
-                // NOTE: Here we get original picture
-                val state = pagePictureState(pagePending.page.id, false, Page.Status.Original)
-
-                pagePending.copy(picture = state?.picture)
-            }.filter {
-                it.picture != null
-            }
-        }
-        .distinctUntilChanged()
+    private fun lookupPendingPages() = easyScanDao.queryPendingPages()
         .mapLatest { items ->
-            items.associate { (page, _, _, originalPicture) ->
-                page.id to runCatching {
-                    val picture = checkNotNull(originalPicture) {
-                        "Cannot load the original picture"
+            val staged = mutableMapOf<Page.Id, Result<CompleteData>>()
+            try {
+                for (item in items) {
+                    val page = item.page
+                    val source = item.original.originalImageFileId
+                    staged[page.id] = try {
+                        val picture = withPageFiles {
+                            checkNotNull(loadPicture(source))
+                        }
+                        val result = picture.use {
+                            it.refine(listOf(RefineFeature.Shadows(page.strongShadows), RefineFeature.Profile(page.profileType)))
+                            val image = it.writeTmpFile().file
+                            try {
+                                val preview = it.makePreview().use { preview -> preview.writeTmpFile().file }
+                                CompleteData(image, preview, page, source)
+                            } catch (failure: Throwable) {
+                                image.delete()
+                                throw failure
+                            }
+                        }
+                        Result.success(result)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        Result.failure(failure)
                     }
-
-                    picture.refine(
-                        listOf(
-                            RefineFeature.Shadows(page.strongShadows),
-                            RefineFeature.Profile(page.profileType),
-                        )
-                    )
-
-                    CompleteData(
-                        picture.writeTmpFile(),
-                        picture.makePreview().writeTmpFile(),
-                    )
                 }
-
-            }
-        }.onEach { data ->
-            withPageFileTransaction(data.keys, Page.Status.Pending) { page ->
-                runCatching {
-                    with(data.getValue(page.id).getOrThrow()) {
-                        val completeImage = createPageFile(page, "complete").withdrawPictureFile(image)
-                        val completePreview = createPageFile(
-                            page,
-                            "complete-preview"
-                        ).withdrawPictureFile(preview)
-                        insertComplete(
-                            Complete(
-                                page.id,
-                                completeImage,
-                                completePreview,
-                            )
-                        )
-                        // Update Pending
-                        insertPending(
-                            Pending(
-                                page.id,
-                                completeImage,
-                                completePreview,
-                            )
-                        )
-
-                        updatePageComplete(PageCompleteStatus(page))
+                withPageFileTransaction(staged.keys, Page.Status.Pending) { page ->
+                    val input = items.first { it.page.id == page.id }
+                    if (page.profileType != input.page.profileType || page.strongShadows != input.page.strongShadows ||
+                        page.statusCount != input.page.statusCount || page.orientation != input.page.orientation ||
+                        queryOriginalImage(page.id).first()?.fileId != input.original.originalImageFileId) {
+                        return@withPageFileTransaction
                     }
-                }.onError {
-                    easyScanDao.failedPage(PageFailedStatus(page, it.message.orEmpty()))
+                    try {
+                        val result = staged.getValue(page.id).getOrThrow()
+                        val image = createPageFile(page, "complete").withdraw(result.image).id
+                        val preview = createPageFile(page, "complete-preview").withdraw(result.preview).id
+                        insertComplete(Complete(page.id, image, preview,
+                            completedProfile = result.source.profileType,
+                            completedShadows = result.source.strongShadows,
+                            completedOriginalFile = result.originalFile.id,
+                            completedOrientation = result.source.orientation))
+                        insertPending(Pending(page.id, image, preview))
+                        updatePageStatus(PageStatus(page, Page.Status.Complete))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        failedPage(PageFailedStatus(page, failure.message.orEmpty()))
+                    }
                 }
+            } finally {
+                staged.values.forEach { it.getOrNull()?.discard() }
             }
         }
 
@@ -700,107 +756,160 @@ class DefaultEasyScanRepository @Inject constructor(
             }
         }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun lookupRecognitionTasks() = easyScanDao
-        .queryRecognitionTasks()
-        .distinctUntilChanged { oldList, newList ->
-            // Mean status Complete and Output as the same
-            fun PageComplete.distinctStatus() =
-                copy(page = page.copy(status = page.status.distinctAtLeast(Page.Status.Complete)))
+    private data class RecognitionInput(
+        val generation: Long,
+        val image: DataFile.Id,
+        val orientation: ScanOrientation,
+    )
 
-            oldList.map {
-                it.distinctStatus()
-            } == newList.map {
-                it.distinctStatus()
-            }
-        }
-        .filter {
-            // Don't cancel recognized task
-            it.isNotEmpty()
-        }
-        .map { list ->
-            list.map { pageComplete ->
-                val state = pagePictureState(pageComplete.page.id, false, Page.Status.Complete)
+    private val recognitionFailures = MutableSharedFlow<Pair<Page.Id, Boolean>>(extraBufferCapacity = 16)
 
-                pageComplete.copy(picture = state?.picture)
-            }.filter {
-                it.picture != null
-            }
-        }
-        .mapLatest { completeList ->
-            coroutineScope {
-                completeList.map { (page, _, completePicture) ->
-                    val pageId = page.id
-                    when (page.recognitionTask.job) {
-                        // Simple cancel recognition
-                        Page.RecognitionTask.Job.Cancel ->
-                            RecognizedText.Cancelled(pageId)
+    override fun queryRecognitionFailures(pageId: Page.Id): Flow<Boolean> =
+        recognitionFailures.filter { it.first == pageId }.map { it.second }
 
-                        // Clear recognition results
-                        Page.RecognitionTask.Job.Clear ->
-                            RecognizedText.Cleared(pageId)
+    override fun queryTextProfile(pageId: Page.Id) = easyScanDao.queryTextProfile(pageId).distinctUntilChanged()
 
-                        // Change modified text
-                        Page.RecognitionTask.Job.Modify ->
-                            RecognizedText.Modified(
-                                pageId,
-                                checkNotNull(page.recognitionTask.modifiedText)
-                            )
+    override suspend fun acknowledgeTextProfile(pageId: Page.Id, profile: TextProfile) {
+        val id = profile.resultId ?: return
+        val image = profile.completedImage ?: return
+        if (profile.mismatch) easyScanDao.acknowledgeTextProfile(pageId, id, image, profile.acknowledgmentFlag)
+    }
 
-                        // Main recognition routine
-                        Page.RecognitionTask.Job.Recognize -> {
-                            val langStore = languageManager.languageStore.first()
-                            val languages = page.recognitionTask.languages ?: langStore.languages
+    override suspend fun saveTextDraft(pageId: Page.Id, resultId: String?, modified: ScanText) =
+        easyScanDao.saveTextDraft(pageId, resultId, modified)
 
-                            // Don't start recognition if no languages specified
-                            if (languages.isEmpty()) {
-                                RecognizedText.Cancelled(pageId)
-                            } else {
-                                val picture = checkNotNull(completePicture) {
-                                    "Cannot load the complete picture to recognize it!"
-                                }.withOrientation(page.orientation)
-
-                                // Clear recognition state
-                                easyScanDao.resetPageText(pageId)
-
-                                // Recognize page. The reader wraps a full recognition
-                                // engine in native memory - use{} releases it as soon
-                                // as the page is read.
-                                ScanReader(
-                                    langStore.directory,
-                                    languages,
-                                    object : ScanReader.ProgressCallback {
-                                        override fun onCancel(page: Int, words: Int) = !isActive
-
-                                        override fun onProgress(
-                                            page: Int,
-                                            progress: Int,
-                                            box: RectF?
-                                        ) {
-                                            runBlocking(coroutineContext) {
-                                                easyScanDao.updateRecognition(
-                                                    Recognition(pageId, progress, box)
-                                                )
-                                            }
-                                        }
-                                    },
-                                ).use { reader ->
-                                    picture.read(reader)
-                                }
-                                yield()
-
-                                RecognizedText.Recognized(page.id, picture.scanText)
+    private fun lookupRecognitionTasks(): Flow<Unit> = flow {
+        supervisorScope {
+            val requests = mutableMapOf<Page.Id, Pair<RecognitionInput, Job>>()
+            easyScanDao.queryRecognitionTasks().collect { pages ->
+                val ids = pages.mapTo(mutableSetOf()) { it.page.id }
+                requests.keys.filter { it !in ids }.forEach { requests.remove(it)?.second?.cancel() }
+                pages.forEach { request ->
+                    val page = request.page
+                    val task = page.recognitionTask
+                    val input = RecognitionInput(task.generation, request.complete.completeImageFileId, page.orientation)
+                    val previous = requests[page.id]
+                    if (previous?.first == input) {
+                        task.modifiedText?.close()
+                    } else {
+                        previous?.second?.cancel()
+                        val reader = launch(start = CoroutineStart.LAZY) {
+                            try {
+                                runRecognition(request)
+                            } finally {
+                                task.modifiedText?.close()
                             }
                         }
+                        requests[page.id] = input to reader
+                        reader.start()
+                    }
+                }
+                emit(Unit)
+            }
+        }
+    }
+
+    private suspend fun CoroutineScope.runRecognition(request: PageComplete) {
+        val page = request.page
+        val task = page.recognitionTask
+        if (task.job != Page.RecognitionTask.Job.Recognize) {
+            easyScanDao.finishRecognition(request, null)
+            return
+        }
+        try {
+            val store = languageManager.languageStore.first()
+            val languages = task.languages ?: store.languages
+            if (languages.isBlank()) {
+                easyScanDao.finishRecognition(request, null)
+                return
+            }
+            val picture = withPageFiles {
+                checkNotNull(loadPicture(request.complete.completeImageFileId))
+            }
+            val pageId = page.id
+            picture.use {
+                it.orientation = page.orientation
+                easyScanDao.commitRecognitionProgress(request, Recognition(pageId, 0, null))
+                ScanReader(store.directory, languages, object : ScanReader.ProgressCallback {
+                    override fun onCancel(page: Int, words: Int) = !isActive
+
+                    override fun onProgress(page: Int, progress: Int, box: RectF?) {
+                        runBlocking(coroutineContext) {
+                            easyScanDao.commitRecognitionProgress(request, Recognition(pageId, progress, box))
+                        }
+                    }
+                }).use { reader -> it.read(reader) }
+                yield()
+                it.scanText.use { result ->
+                    val committed = easyScanDao.finishRecognition(request, result)
+                    if (committed && !result.isTextReady && task.hasSavedText) {
+                        recognitionFailures.tryEmit(page.id to true)
                     }
                 }
             }
-
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            log.e("Cannot recognize page ${page.id.id}: ${failure.message.orEmpty()}")
+            if (easyScanDao.finishRecognition(request, null)) recognitionFailures.tryEmit(page.id to false)
         }
-        .onEach { recognizedTexts ->
-            easyScanDao.updateTexts(recognizedTexts)
+    }
+
+    /**
+     * Extracts fonts for visible footer text and, when enabled in a debug
+     * build, the recognized-text overlay. Invisible OCR uses the built-in font.
+     *
+     * The files belong to the export that asked for them: it deletes them once
+     * the writer reading them is closed.
+     */
+    private fun extractPdfFonts(showText: Boolean): List<File> {
+        val fonts = mutableListOf<File>()
+        try {
+            val assets = if (BuildConfig.DEBUG && showText) setOf(
+                "fonts/NotoSans-Regular.ttf",
+                "fonts/NotoSansArabic-Regular.ttf",
+                "fonts/NotoSansJP-Regular.ttf",
+                "fonts/NotoSansKR-Regular.ttf",
+                "fonts/NotoSansHebrew-Regular.ttf",
+                "fonts/NotoSansDevanagari-Regular.ttf",
+                "fonts/NotoSansSC-Regular.ttf",
+                "fonts/NotoSansTC-Regular.ttf",
+                "fonts/NotoSansMyanmar-Regular.ttf",
+            ) else setOf("fonts/NotoSans-Regular.ttf")
+            assets.forEach { assetPath ->
+                val name =
+                    if (BuildConfig.DEBUG) {
+                        // Extract file name
+                        val pattern = Regex("(?<=/)(.*?)(?=\\.)")
+                        pattern.findAll(assetPath).lastOrNull()?.let { result ->
+                            result.groupValues[1]
+                        }?.let {
+                            "$it-"
+                        }.orEmpty()
+                    }
+                    else ""
+
+                // Recorded before it is filled, so a copy that fails leaves
+                // its half-written file to the cleanup below rather than to
+                // nobody.
+                val font = File.createTempFile("px-${name}", ".ttf")
+                fonts += font
+
+                context.assets.open(assetPath).use { input ->
+                    font.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+        } catch (error: Throwable) {
+            // Nothing is handed back, so no caller can delete what was
+            // extracted before the failure.
+            fonts.forEach { it.delete() }
+            throw error
         }
 
+        return fonts
+    }
 
     private fun lookupShareSessions() = easyScanDao
         .queryShareSessionItems()
@@ -866,8 +975,7 @@ class DefaultEasyScanRepository @Inject constructor(
                                 sessionItems.items.forEach { state ->
                                     // Load picture from Complete; use{} releases its
                                     // native pixels as soon as the page is written
-                                    (loadPicture(state.complete.completeImageFileId)
-                                        ?: abortExportForMissingFile(state.page.id)).use { picture ->
+                                    ownedCompletePicture(state).use { picture ->
                                         picture.orientation = state.page.orientation
 
                                         writer.setupPaperSize(state.page)
@@ -888,94 +996,66 @@ class DefaultEasyScanRepository @Inject constructor(
                             .first()
 
                         makeShareFile("$title.pdf").let { shareFile ->
-                            ImageWriterPdf(shareFile).use { writer ->
+                            // Setup global PDF options:
+                            // The fonts come out of the assets as files the
+                            // writer reads while it writes, so they live
+                            // exactly as long as the writer does.
+                            val fonts = extractPdfFonts(settings.showPdfHiddenText)
 
-                                // Setup global PDF options:
-                                // Setup fonts by extracting its from assets
-                                val fonts = setOf(
-                                    "fonts/NotoSans-Regular.ttf",
-                                    "fonts/NotoSansArabic-Regular.ttf",
-                                    "fonts/NotoSansJP-Regular.ttf",
-                                    "fonts/NotoSansKR-Regular.ttf",
-                                    "fonts/NotoSansHebrew-Regular.ttf",
-                                    "fonts/NotoSansDevanagari-Regular.ttf",
-                                    "fonts/NotoSansSC-Regular.ttf",
-                                    "fonts/NotoSansTC-Regular.ttf",
-                                    "fonts/NotoSansMyanmar-Regular.ttf",
-                                ).map { assetPath ->
-                                    val name =
-                                        if (BuildConfig.DEBUG) {
-                                            // Extract file name
-                                            val pattern = Regex("(?<=/)(.*?)(?=\\.)")
-                                            pattern.findAll(assetPath).lastOrNull()?.let { result ->
-                                                result.groupValues[1]
-                                            }?.let {
-                                                "$it-"
-                                            }.orEmpty()
-                                        }
-                                        else ""
+                            try {
+                                ImageWriterPdf(shareFile).use { writer ->
+                                    writer.setFontFiles(fonts)
 
-                                    File.createTempFile("px-${name}", ".ttf").apply {
-                                        deleteOnExit()
+                                    // Compression level for colored images
+                                    val imageCompression: ImageWriterPdf.ImageCompression = when (settings.imageCompression) {
+                                        AppSettings.ImageCompression.LOSSLESS -> ImageWriterPdf.ImageCompression.Lossless
+                                        AppSettings.ImageCompression.LOW -> ImageWriterPdf.ImageCompression.Low
+                                        AppSettings.ImageCompression.MEDIUM -> ImageWriterPdf.ImageCompression.Medium
+                                        AppSettings.ImageCompression.HIGH -> ImageWriterPdf.ImageCompression.High
+                                        AppSettings.ImageCompression.EXTREME -> ImageWriterPdf.ImageCompression.Extreme
+                                        else -> throw IllegalArgumentException("Unknown image compression ${settings.imageCompression}")
+                                    }
+                                    // The writer copies the compression setting, so the
+                                    // native compression object can be released right away
+                                    imageCompression.use { writer.setImageCompression(it) }
 
-                                        context.assets.open(assetPath).use { input ->
-                                            outputStream().use { output ->
-                                                input.copyTo(output)
+                                    // Debug options to show hidden text only for DEBUG
+                                    writer.showHiddenText(settings.showPdfHiddenText and BuildConfig.DEBUG)
+
+                                    // Per-page processing
+                                    sessionItems.items.forEach { state ->
+
+                                        // Setup per-page PDF options
+                                        writer.setupPaperSize(state.page)
+
+                                        val modifiedText =
+                                            if (state.page.recognitionTask.hasSavedText) {
+                                                state.text?.modified
+                                            } else {
+                                                null
                                             }
+
+                                        // Load a picture from Complete; use{} releases its
+                                        // native pixels as soon as the page is written
+                                        ownedCompletePicture(state).use { picture ->
+                                            // Setup the picture. The picture copies the
+                                            // assigned text, so a freshly created empty
+                                            // fallback is released right away; a recognized
+                                            // text stays owned by its page state.
+                                            picture.orientation = state.page.orientation
+                                            if (modifiedText != null) {
+                                                picture.scanText = modifiedText
+                                            } else {
+                                                ScanText().use { picture.scanText = it }
+                                            }
+
+                                            // Write the picture
+                                            writer.write(picture)
                                         }
                                     }
                                 }
-
-                                writer.setFontFiles(fonts)
-
-                                // Compression level for colored images
-                                val imageCompression: ImageWriterPdf.ImageCompression = when (settings.imageCompression) {
-                                    AppSettings.ImageCompression.LOSSLESS -> ImageWriterPdf.ImageCompression.Lossless
-                                    AppSettings.ImageCompression.LOW -> ImageWriterPdf.ImageCompression.Low
-                                    AppSettings.ImageCompression.MEDIUM -> ImageWriterPdf.ImageCompression.Medium
-                                    AppSettings.ImageCompression.HIGH -> ImageWriterPdf.ImageCompression.High
-                                    AppSettings.ImageCompression.EXTREME -> ImageWriterPdf.ImageCompression.Extreme
-                                    else -> throw IllegalArgumentException("Unknown image compression ${settings.imageCompression}")
-                                }
-                                // The writer copies the compression setting, so the
-                                // native compression object can be released right away
-                                imageCompression.use { writer.setImageCompression(it) }
-
-                                // Debug options to show hidden text only for DEBUG
-                                writer.showHiddenText(settings.showPdfHiddenText and BuildConfig.DEBUG)
-
-                                // Per-page processing
-                                sessionItems.items.forEach { state ->
-
-                                    // Setup per-page PDF options
-                                    writer.setupPaperSize(state.page)
-
-                                    val modifiedText =
-                                        if (state.page.recognitionTask.isReady) {
-                                            state.text?.modified
-                                        } else {
-                                            null
-                                        }
-
-                                    // Load a picture from Complete; use{} releases its
-                                    // native pixels as soon as the page is written
-                                    (loadPicture(state.complete.completeImageFileId)
-                                        ?: abortExportForMissingFile(state.page.id)).use { picture ->
-                                        // Setup the picture. The picture copies the
-                                        // assigned text, so a freshly created empty
-                                        // fallback is released right away; a recognized
-                                        // text stays owned by its page state.
-                                        picture.orientation = state.page.orientation
-                                        if (modifiedText != null) {
-                                            picture.scanText = modifiedText
-                                        } else {
-                                            ScanText().use { picture.scanText = it }
-                                        }
-
-                                        // Write the picture
-                                        writer.write(picture)
-                                    }
-                                }
+                            } finally {
+                                fonts.forEach { it.delete() }
                             }
 
                             ShareResult("application/pdf", listOf(shareFile))
@@ -986,7 +1066,7 @@ class DefaultEasyScanRepository @Inject constructor(
                         makeShareFile("$title.txt").let { shareFile ->
                             shareFile.bufferedWriter().use { writer ->
                                 sessionItems.items.forEach {state ->
-                                    if (state.page.recognitionTask.isReady) {
+                                    if (state.page.recognitionTask.hasSavedText) {
                                         val text = state.text?.modified?.text.orEmpty()
                                         if (text.isNotEmpty()) {
                                             writer.write(text)
@@ -997,7 +1077,7 @@ class DefaultEasyScanRepository @Inject constructor(
                                     }
                                 }
                             }
-                            ShareResult("text/plaint", listOf(shareFile))
+                            ShareResult("text/plain", listOf(shareFile))
                         }
                     }
                 }
@@ -1005,7 +1085,18 @@ class DefaultEasyScanRepository @Inject constructor(
             }.onSuccess { share ->
                 if (share != ShareResult.Empty) {
                     shareResult.emit(share)
+
+                    // An export that produced nothing leaves the files of the
+                    // one before it alone: they may be being read right now.
+                    sweepShareFiles(share.shareFiles)
                 }
+            }.onFailure { error ->
+                // The export wrote nothing, so there is nothing to hand to the
+                // chooser and nothing to sweep: the files of the previous
+                // export are still the newest ones there are. The exception is
+                // reported as its class and message, which is what the dialog
+                // shows.
+                shareFailure.emit(error.toString())
             }
             easyScanDao.deleteShareSession(sessionItems.session.id)
         }
@@ -1021,6 +1112,10 @@ class DefaultEasyScanRepository @Inject constructor(
     private val shareResult = MutableSharedFlow<ShareResult>()
     override fun queryShareResult(): Flow<ShareResult> =
         shareResult.asSharedFlow()
+
+    private val shareFailure = MutableSharedFlow<String>()
+    override fun queryShareFailure(): Flow<String> =
+        shareFailure.asSharedFlow()
 
 
     private fun lookupUselessFiles() = easyScanDao
@@ -1172,7 +1267,7 @@ class DefaultEasyScanRepository @Inject constructor(
                         profileType = profileType,
                         autoDetectOrientation = settings.autoDetectOrientation,
                         paper = Page.Paper.fromLong(paperProps.id),
-                        paperOrientation = Page.Paper.Orientation.entries[paperProps.orientationValue]
+                        paperOrientation = paperProps.orientation.toPageOrientation()
                     )
                 }
             )
@@ -1230,7 +1325,7 @@ class DefaultEasyScanRepository @Inject constructor(
                         } else {
                             page.orientation.rotateCCW()
                         }
-                    setPageOrientation(page.id, newOrientation)
+                    enqueuePageOrientation(page.id, newOrientation, explicitCropRotation = false)
                 }
             }
         }
@@ -1270,16 +1365,82 @@ class DefaultEasyScanRepository @Inject constructor(
     }
 
     override fun setPageOrientation(pageId: Page.Id, orientation: ScanOrientation) {
-        launch {
-            easyScanDao.setPageOrientation(pageId, orientation)
+        enqueuePageOrientation(pageId, orientation, explicitCropRotation = true)
+    }
+
+    private fun enqueuePageOrientation(pageId: Page.Id, orientation: ScanOrientation, explicitCropRotation: Boolean) {
+        enqueuePageEdit(pageId) {
+            easyScanDao.setPageOrientation(pageId, orientation, explicitCropRotation)
         }
     }
 
-    override fun setPageCutout(pageId: Page.Id, cutout: ScanCutout, orientation: ScanOrientation) {
-        launch {
-            easyScanDao.setPageCutout(pageId, cutout, orientation)
+    private val pageEdits = mutableMapOf<Page.Id, Job>()
+
+    private fun enqueuePageEdit(pageId: Page.Id, edit: suspend () -> Unit) {
+        synchronized(pageEdits) {
+            val previous = pageEdits[pageId]
+            val save = launch(start = CoroutineStart.LAZY) {
+                previous?.join()
+                edit()
+            }
+            pageEdits[pageId] = save
+            save.invokeOnCompletion {
+                synchronized(pageEdits) {
+                    if (pageEdits[pageId] === save) pageEdits.remove(pageId)
+                }
+            }
+            save.start()
         }
     }
+
+    @Volatile
+    internal var beforeCropWrite: (suspend (Page.Id) -> Unit)? = null
+
+    override fun setPageCutout(
+        pageId: Page.Id,
+        cutout: ByteArray,
+        orientation: ScanOrientation,
+        rotated: Boolean,
+        onSaved: (Result<Int>) -> Unit,
+    ) {
+        enqueuePageEdit(pageId) {
+            val result = try {
+                beforeCropWrite?.invoke(pageId)
+                Result.success(ScanCutout(cutout).use { easyScanDao.setPageCutout(pageId, it, orientation, rotated) })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                log.e("Cannot save crop for page ${pageId.id}: ${failure.message.orEmpty()}")
+                Result.failure(failure)
+            }
+            withContext(Dispatchers.Main) { onSaved(result) }
+            // Let this edit reach a terminal processing state before writing the next edit
+            // for the same page. Different pages can still save independently.
+            if (result.isSuccess) {
+                queryViewerPage(pageId).first { it == null || it.status == Page.Status.Invalid || it.isFinished }
+            }
+        }
+    }
+
+    override fun queryViewerPage(pageId: Page.Id) = easyScanDao.queryViewerPage(pageId)
+
+    override suspend fun isViewerFileAvailable(pageId: Page.Id, page: ViewerPage): Boolean {
+        val file = page.file ?: return false
+        val exists = withContext(Dispatchers.IO) { file.buildFile(pagesDir).isFile }
+        if (!exists) easyScanDao.failMissingViewerFile(pageId, page, missingFileMessage)
+        return exists
+    }
+
+    override suspend fun renderViewerBitmap(file: DataFile, orientation: ScanOrientation): Bitmap =
+        renderOwnedPreview(
+            acquire = { FileInputStream(file.buildFile(pagesDir)).use { ScanPicture.load(it) } },
+            convert = { picture ->
+                picture.createBitmap(
+                    flags = ScanPicture.DISPLAY_BITMAP or ScanPicture.FIT_TO_TEXTURE or ScanPicture.FIT_TO_HARDWARE,
+                    orientation = orientation,
+                )
+            },
+        )
 
     override fun queryOriginalPicture(pageId: Page.Id): Flow<ScanPicture?> =
         easyScanDao
@@ -1338,18 +1499,12 @@ class DefaultEasyScanRepository @Inject constructor(
                 it?.task
             }
 
-    override fun refreshRecognition(pageId: Page.Id, force: Boolean) {
-        launch {
-            easyScanDao.startRecognition(
-                pageId,
-                if (force)
-                    Page.RecognitionTask.Job.Recognize
-                else
-                    Page.RecognitionTask.Job.Cancel,
-            null,
-            null,
-            )
-        }
+    override fun refreshRecognition(pageId: Page.Id, initialOnly: Boolean) {
+        launch { easyScanDao.requestEditorRecognition(pageId, initialOnly) }
+    }
+
+    override fun cancelRecognition(pageId: Page.Id, generation: Long) {
+        launch { easyScanDao.cancelEditorRecognition(pageId, generation) }
     }
 
     override fun deleteRecognition(pageId: Page.Id) {
@@ -1419,7 +1574,7 @@ class DefaultEasyScanRepository @Inject constructor(
             context.paperPropertiesDataStore.updateData {
                 it.toBuilder()
                     .setId(paper.toLong())
-                    .setOrientation(PaperProperties.Orientation.forNumber(paperOrientation.ordinal))
+                    .setOrientation(paperOrientation.toStoredOrientation())
                     .build()
             }
         }
@@ -1464,17 +1619,10 @@ class DefaultEasyScanRepository @Inject constructor(
         when (page.paper) {
             is Page.Paper.Id ->
                 throw IllegalStateException("Custom paper is not implemented yet")
-            is Page.Paper.Predefined -> {
-                // NOTE: We hope than Page.PaperSize.Predefined.Size
-                // is equivalent with ImageWriter.Paper.Size!
-                val paperSize = ImageWriter.Paper.Size.entries[page.paper.size.ordinal]
-
-                // NOTE: We hope than Page.PaperSize.Orientation
-                // is equivalent ImageWriter.Paper.Orientation!
-                val paperOrientation = ImageWriter.Paper.Orientation.entries[page.paperOrientation.ordinal]
-
-                setupPaperSize(paperSize, paperOrientation)
-            }
+            is Page.Paper.Predefined -> setupPaperSize(
+                page.paper.size.toImageWriterSize(),
+                page.paperOrientation.toImageWriterOrientation(),
+            )
         }
     }
 
@@ -1504,3 +1652,91 @@ class DefaultEasyScanRepository @Inject constructor(
         }
     }
 }
+
+/**
+ * The coroutine scope the repository runs its background work in: the IO
+ * dispatcher, one supervisor job, and a handler that logs whatever a launched
+ * task threw.
+ *
+ * The context is built once and kept. Assembling it on every read - which is
+ * what a `coroutineContext` with a `get()` does - hands each `launch` a
+ * supervisor of its own, so the work no longer shares a parent: cancelling
+ * the scope stops nothing that is already running, and no launched task
+ * shares a parent with any other.
+ *
+ * The scope is a class of its own rather than a few lines inside the
+ * repository so that this contract can be checked on its own, without the
+ * `Context` and the stores a repository needs.
+ */
+internal class RepositoryScope(errorHandler: CoroutineExceptionHandler) : CoroutineScope {
+    override val coroutineContext: CoroutineContext =
+        Dispatchers.IO + SupervisorJob() + errorHandler
+}
+
+internal suspend fun <Input : AutoCloseable, Bitmap> renderOwnedPreview(
+    acquire: () -> Input,
+    convert: (Input) -> Bitmap,
+): Bitmap = withContext(Dispatchers.IO) { acquire().use(convert) }
+
+/**
+ * The SDK paper size a page's paper is written on.
+ *
+ * The app's list of paper sizes and the SDK's carry the same names, but the
+ * two enums are declared in separate sources: matching them by position ties
+ * the app to the order the SDK happens to declare them in today, and a size
+ * inserted in the middle of the SDK's list would silently move every page
+ * onto the wrong paper. Naming both sides costs one line each and turns that
+ * into a compile error instead.
+ */
+internal fun Page.Paper.Predefined.Size.toImageWriterSize(): ImageWriter.Paper.Size =
+    when (this) {
+        Page.Paper.Predefined.Size.Letter -> ImageWriter.Paper.Size.Letter
+        Page.Paper.Predefined.Size.Legal -> ImageWriter.Paper.Size.Legal
+        Page.Paper.Predefined.Size.A3 -> ImageWriter.Paper.Size.A3
+        Page.Paper.Predefined.Size.A4 -> ImageWriter.Paper.Size.A4
+        Page.Paper.Predefined.Size.A5 -> ImageWriter.Paper.Size.A5
+        Page.Paper.Predefined.Size.B4 -> ImageWriter.Paper.Size.B4
+        Page.Paper.Predefined.Size.B5 -> ImageWriter.Paper.Size.B5
+        Page.Paper.Predefined.Size.Executive -> ImageWriter.Paper.Size.Executive
+        Page.Paper.Predefined.Size.US4x6 -> ImageWriter.Paper.Size.US4x6
+        Page.Paper.Predefined.Size.US4x8 -> ImageWriter.Paper.Size.US4x8
+        Page.Paper.Predefined.Size.US5x7 -> ImageWriter.Paper.Size.US5x7
+        Page.Paper.Predefined.Size.COMM10 -> ImageWriter.Paper.Size.COMM10
+        Page.Paper.Predefined.Size.BusinessCard -> ImageWriter.Paper.Size.BusinessCard
+    }
+
+/**
+ * The SDK paper orientation a page is written with. Named rather than matched
+ * by position, for the reason [toImageWriterSize] gives.
+ */
+internal fun Page.Paper.Orientation.toImageWriterOrientation(): ImageWriter.Paper.Orientation =
+    when (this) {
+        Page.Paper.Orientation.Auto -> ImageWriter.Paper.Orientation.Auto
+        Page.Paper.Orientation.Portrait -> ImageWriter.Paper.Orientation.Portrait
+        Page.Paper.Orientation.Landscape -> ImageWriter.Paper.Orientation.Landscape
+    }
+
+/**
+ * The orientation a stored paper setting stands for.
+ *
+ * A settings file written by a later build can hold a value this one has no
+ * name for; such a value reads as the default, which is the same thing an
+ * absent setting does.
+ */
+internal fun PaperProperties.Orientation.toPageOrientation(): Page.Paper.Orientation =
+    when (this) {
+        PaperProperties.Orientation.AUTO -> Page.Paper.Orientation.Auto
+        PaperProperties.Orientation.PORTRAIT -> Page.Paper.Orientation.Portrait
+        PaperProperties.Orientation.LANDSCAPE -> Page.Paper.Orientation.Landscape
+        PaperProperties.Orientation.UNRECOGNIZED -> Page.Paper.Orientation.Auto
+    }
+
+/**
+ * The stored form of an orientation, as [toPageOrientation] reads it back.
+ */
+internal fun Page.Paper.Orientation.toStoredOrientation(): PaperProperties.Orientation =
+    when (this) {
+        Page.Paper.Orientation.Auto -> PaperProperties.Orientation.AUTO
+        Page.Paper.Orientation.Portrait -> PaperProperties.Orientation.PORTRAIT
+        Page.Paper.Orientation.Landscape -> PaperProperties.Orientation.LANDSCAPE
+    }

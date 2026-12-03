@@ -1,20 +1,110 @@
 package com.pixelnetica.easyscan.ui.theme
 
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 
-// From SharpScan
-val pxPrimaryColor = Color(0xFF616161)
-val pxPrimaryLightColor = Color(0xFF8e8e8e)
-val pxPrimaryDarkColor = Color(0xFF424242)
-val pxSecondaryColor = Color(0xFF3f51b5)
-val pxSecondaryLightColor = Color(0xFFffffff)
-val pxSecondaryDarkColor = Color(0xFF002984)
-val pxPrimaryTextColor = Color(0xFFffffff)
-val pxSecondaryTextColor = Color(0xFFFFFFFF)
+// Semantic colors shared with SharpScan's light and dark appearance.
+internal val BrandedLightScheme = lightColorScheme(
+    primary = Color(0xFF515B92),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFDEE0FF),
+    onPrimaryContainer = Color(0xFF394379),
+    secondary = Color(0xFF5B5D72),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE0E1F9),
+    onSecondaryContainer = Color(0xFF434659),
+    tertiary = Color(0xFF77536D),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFFD7F1),
+    onTertiaryContainer = Color(0xFF5D3C55),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF93000A),
+    background = Color(0xFFFBF8FF),
+    onBackground = Color(0xFF1B1B21),
+    surface = Color(0xFFFBF8FF),
+    onSurface = Color(0xFF1B1B21),
+    surfaceVariant = Color(0xFFE3E1EC),
+    onSurfaceVariant = Color(0xFF46464F),
+    outline = Color(0xFF767680),
+    outlineVariant = Color(0xFFC7C5D0),
+    scrim = Color(0xFF000000),
+    inverseSurface = Color(0xFF303036),
+    inverseOnSurface = Color(0xFFF2EFF7),
+    inversePrimary = Color(0xFFBAC3FF),
+    surfaceTint = Color(0xFF515B92),
+    surfaceBright = Color(0xFFFBF8FF),
+    surfaceDim = Color(0xFFDBD9E0),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF5F2FA),
+    surfaceContainer = Color(0xFFEFEDF4),
+    surfaceContainerHigh = Color(0xFFE9E7EF),
+    surfaceContainerHighest = Color(0xFFE4E1E9),
 
-val pxSurface = Color(0xFFffffff)
-val pxSurfaceTextColor = Color(0xFF000000)
-val pxSurface2 = Color(0xFFE6E6E6)
-val pxBackground = Color(0xFFF5F5F5)
-val pxError = Color(0xFFb00020)
-val pxUndefined = Color(0xFF00FF00)
+    primaryFixed = Color(0xFFDEE0FF),
+    primaryFixedDim = Color(0xFFBAC3FF),
+    onPrimaryFixed = Color(0xFF222C61),
+    onPrimaryFixedVariant = Color(0xFF394379),
+    secondaryFixed = Color(0xFFE0E1F9),
+    secondaryFixedDim = Color(0xFFC3C5DD),
+    onSecondaryFixed = Color(0xFF2D2F42),
+    onSecondaryFixedVariant = Color(0xFF434659),
+    tertiaryFixed = Color(0xFFFFD7F1),
+    tertiaryFixedDim = Color(0xFFE6BAD7),
+    onTertiaryFixed = Color(0xFF44263D),
+    onTertiaryFixedVariant = Color(0xFF5D3C55),
+)
+
+internal val BrandedDarkScheme = darkColorScheme(
+    primary = Color(0xFFBAC3FF),
+    onPrimary = Color(0xFF222C61),
+    primaryContainer = Color(0xFF394379),
+    onPrimaryContainer = Color(0xFFDEE0FF),
+    secondary = Color(0xFFC3C5DD),
+    onSecondary = Color(0xFF2D2F42),
+    secondaryContainer = Color(0xFF434659),
+    onSecondaryContainer = Color(0xFFE0E1F9),
+    tertiary = Color(0xFFE6BAD7),
+    onTertiary = Color(0xFF44263D),
+    tertiaryContainer = Color(0xFF5D3C55),
+    onTertiaryContainer = Color(0xFFFFD7F1),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF121318),
+    onBackground = Color(0xFFE4E1E9),
+    surface = Color(0xFF121318),
+    onSurface = Color(0xFFE4E1E9),
+    surfaceVariant = Color(0xFF46464F),
+    onSurfaceVariant = Color(0xFFC7C5D0),
+    outline = Color(0xFF90909A),
+    outlineVariant = Color(0xFF46464F),
+    scrim = Color(0xFF000000),
+    inverseSurface = Color(0xFFE4E1E9),
+    inverseOnSurface = Color(0xFF303036),
+    inversePrimary = Color(0xFF515B92),
+    surfaceTint = Color(0xFFBAC3FF),
+    surfaceBright = Color(0xFF39393F),
+    surfaceDim = Color(0xFF121318),
+    surfaceContainerLowest = Color(0xFF0D0E13),
+    surfaceContainerLow = Color(0xFF1B1B21),
+    surfaceContainer = Color(0xFF1F1F25),
+    surfaceContainerHigh = Color(0xFF29292F),
+    surfaceContainerHighest = Color(0xFF34343A),
+
+    primaryFixed = Color(0xFFDEE0FF),
+    primaryFixedDim = Color(0xFFBAC3FF),
+    onPrimaryFixed = Color(0xFF222C61),
+    onPrimaryFixedVariant = Color(0xFF394379),
+    secondaryFixed = Color(0xFFE0E1F9),
+    secondaryFixedDim = Color(0xFFC3C5DD),
+    onSecondaryFixed = Color(0xFF2D2F42),
+    onSecondaryFixedVariant = Color(0xFF434659),
+    tertiaryFixed = Color(0xFFFFD7F1),
+    tertiaryFixedDim = Color(0xFFE6BAD7),
+    onTertiaryFixed = Color(0xFF44263D),
+    onTertiaryFixedVariant = Color(0xFF5D3C55),
+)

@@ -78,6 +78,20 @@ fun ShareDialog(
 
     Spacer(Modifier.size(ButtonDefaults.IconSpacing))
 
+    val shareFailure by viewModel.shareFailure.collectAsStateWithLifecycle()
+    shareFailure?.let { reason ->
+        // Writing a document can fail on the file system or in the SDK's
+        // writers. The session ends either way, so without this the dialog
+        // would simply offer its buttons again and the user would be left to
+        // guess why no document appeared.
+        Text(
+            text = stringResource(id = R.string.share_export_failed, reason),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+
+        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+    }
+
     val hasUnavailablePages by viewModel.hasUnavailablePages.collectAsStateWithLifecycle(false)
     val hasShareSessions by viewModel.hasShareSessions.collectAsStateWithLifecycle(false)
     if (hasUnavailablePages) {
@@ -92,8 +106,8 @@ fun ShareDialog(
         // Show progress indicator
         CircularProgressIndicator(
             modifier = Modifier.align(Alignment.CenterHorizontally),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            trackColor = MaterialTheme.colorScheme.background.copy(alpha = 0.4F),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
         )
 
         Spacer(Modifier.size(ButtonDefaults.IconSpacing))

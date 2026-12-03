@@ -27,12 +27,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +37,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -91,19 +87,18 @@ fun PageListItem(
             CardDefaults.cardElevation(16.dp)
         }
 
-    val colors =
-        if (viewItem.isChecked) {
-            // Apply accent color as tint
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
-                    .compositeOver(MaterialTheme.colorScheme.surfaceVariant),
-                contentColor = contentColorFor(MaterialTheme.colorScheme.surfaceVariant),
-            )
-        }
-        else {
-            // Simple default
-            CardDefaults.cardColors()
-        }
+    val scheme = MaterialTheme.colorScheme
+    val colors = if (viewItem.isChecked) {
+        CardDefaults.cardColors(
+            containerColor = scheme.primaryContainer,
+            contentColor = scheme.onPrimaryContainer,
+        )
+    } else {
+        CardDefaults.cardColors(
+            containerColor = scheme.surfaceContainerLow,
+            contentColor = scheme.onSurface,
+        )
+    }
 
     Card(
         modifier = Modifier
@@ -147,8 +142,8 @@ fun PageListItem(
                 is PreviewViewItem -> {
                     val imageFilter = if (viewItem.isProcessing) {
                         ColorFilter.tint(
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8F),
-                            BlendMode.Overlay
+                            scheme.surfaceVariant.copy(alpha = 0.9f),
+                            BlendMode.SrcAtop,
                         )
                     } else {
                         null
@@ -163,6 +158,8 @@ fun PageListItem(
                         if (viewItem.isProcessing) {
                             CircularProgressIndicator(
                                 modifier = Modifier.align(Alignment.Center),
+                                color = scheme.primary,
+                                trackColor = scheme.surfaceVariant,
                             )
                         }
                     }
@@ -303,16 +300,14 @@ fun PageListItem(
                     .fillMaxHeight(),
             ) {
                 if (viewItem.isChecked) {
-                    // Show checkbox with FAB color
-                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.secondary) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .testTag(TestTags.LIST_ITEM_CHECKBOX),
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .testTag(TestTags.LIST_ITEM_CHECKBOX),
+                    )
                 }
 
                 // Page number

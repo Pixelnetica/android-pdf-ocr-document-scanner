@@ -203,10 +203,14 @@ data class Page(
 
         @ColumnInfo(name = "ModifiedText")
         val modifiedText: ScanText? = null,
+
+        @ColumnInfo(name = "Generation", defaultValue = "0")
+        val generation: Long = 0,
         ) {
         val isNothing get() = status == Nothing
         val isReady get() = status == Ready
         val isPending get() = status > Ready
+        val hasSavedText get() = status % 2 == Ready
 
         // Ready or Nothing
         constructor(ready: Boolean) : this(

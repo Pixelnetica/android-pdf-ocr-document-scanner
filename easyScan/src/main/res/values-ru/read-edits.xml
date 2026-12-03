@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_read_refresh_edits">Несохранённые изменения текста</string>
+    <string name="action_read_save_edits">Сохранить изменения</string>
+    <string name="action_read_discard_recognize">Отменить и распознать</string>
+    <string name="action_read_keep_editing">Продолжить редактирование</string>
+    <string name="error_recognition">Не удалось распознать текст. Проверьте выбранные языки и повторите попытку.</string>
+    <string name="msg_read_edit_conflict">Сохранённый текст изменился во время редактирования. Черновик по-прежнему доступен.</string>
+</resources>

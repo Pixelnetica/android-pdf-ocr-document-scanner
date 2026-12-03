@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_read_refresh_edits">未保存のテキストの変更</string>
+    <string name="action_read_save_edits">変更を保存</string>
+    <string name="action_read_discard_recognize">破棄して再認識</string>
+    <string name="action_read_keep_editing">編集を続ける</string>
+    <string name="error_recognition">テキストを認識できませんでした。選択した言語を確認して、もう一度お試しください。</string>
+    <string name="msg_read_edit_conflict">編集中に保存済みのテキストが変更されました。下書きは引き続き利用できます。</string>
+</resources>

@@ -12,11 +12,21 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.FloatingWindow
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.pixelnetica.easyscan.AppSettings
 import com.pixelnetica.easyscan.AppTagger
@@ -26,6 +36,8 @@ import com.pixelnetica.easyscan.appSettingsDataStore
 import com.pixelnetica.easyscan.data.EasyScanRepository
 import com.pixelnetica.easyscan.data.ShareResult
 import com.pixelnetica.easyscan.ui.theme.EasyScanTheme
+import com.pixelnetica.easyscan.ui.theme.LocalAppChrome
+import com.pixelnetica.easyscan.ui.theme.legacyNavigationBar
 import com.pixelnetica.support.Tag
 import com.pixelnetica.support.collectOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
@@ -72,6 +84,7 @@ class MainActivity : ComponentActivity() {
                     ,
                 ) {
                     val navController = rememberNavController()
+                    AppSystemBars(navController)
                     MainNavigation(navController)
                 }
             }
@@ -79,6 +92,45 @@ class MainActivity : ComponentActivity() {
 
         // Lookup for share
         repository.queryShareResult().collectOnLifecycle(this, action = ::shareFiles)
+    }
+
+    @Composable
+    private fun AppSystemBars(navController: NavHostController) {
+        val entry by navController.currentBackStackEntryAsState()
+        // Dialogs dim the screen below them without replacing its toolbar or canvas.
+        val route = if (entry?.destination is FloatingWindow) {
+            navController.previousBackStackEntry?.destination?.route
+        } else {
+            entry?.destination?.route
+        }
+        val hasLowerToolbar = route == "pageSlider/{startPageId}" || route == "pageCutout/{cropPageId}"
+        val hasAppToolbar = hasLowerToolbar || route == "pageList" || route == null
+        val toolbar = LocalAppChrome.current.bar
+        val scheme = MaterialTheme.colorScheme
+        val statusBackdrop = if (hasAppToolbar) toolbar else scheme.surface
+        val navigationBackdrop = if (hasLowerToolbar) toolbar else scheme.background
+        SideEffect { applyBarAppearance(statusBackdrop, navigationBackdrop) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyBarAppearance(statusBackdrop: Color, navigationBackdrop: Color) {
+        // The crossover where black and white icons have equal contrast.
+        val darkIconThreshold = 0.18f
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = statusBackdrop.luminance() > darkIconThreshold
+            isAppearanceLightNavigationBars =
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    navigationBackdrop.luminance() > darkIconThreshold
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        } else {
+            window.navigationBarColor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Color.Transparent.toArgb()
+            } else {
+                legacyNavigationBar.toArgb()
+            }
+        }
     }
 
     private fun shareFiles(share: ShareResult) {

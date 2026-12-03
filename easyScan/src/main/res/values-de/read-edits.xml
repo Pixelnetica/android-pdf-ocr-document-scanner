@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_read_refresh_edits">Ungespeicherte Textänderungen</string>
+    <string name="action_read_save_edits">Änderungen speichern</string>
+    <string name="action_read_discard_recognize">Verwerfen und erkennen</string>
+    <string name="action_read_keep_editing">Weiter bearbeiten</string>
+    <string name="error_recognition">Der Text konnte nicht erkannt werden. Bitte überprüfen Sie die gewählten Sprachen und versuchen Sie es erneut.</string>
+    <string name="msg_read_edit_conflict">Der gespeicherte Text wurde während der Bearbeitung geändert. Ihr Entwurf bleibt erhalten.</string>
+</resources>

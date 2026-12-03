@@ -44,7 +44,7 @@ import kotlin.math.roundToInt
 @Composable
 fun WaitingOverlay(
     text: String,
-    overlayColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5F),
+    overlayColor: Color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.5F),
     delayMillis: Long = 0,
     @FloatRange(to = 1.0)
     progress: Float? = null,
@@ -110,7 +110,8 @@ fun WaitingOverlay(
                             linkTo(parent.start, parent.end)
                             linkTo(parent.top, label.top)
                         },
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 )
             } else {
                 val animatedProgress by animateFloatAsState(
@@ -126,7 +127,8 @@ fun WaitingOverlay(
                             linkTo(parent.start, parent.end)
                             linkTo(parent.top, label.top)
                         },
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 )
             }
 
@@ -171,7 +173,7 @@ fun WaitingOverlay(
  * Special version for Recognize [RecognizedStatus]
  */
 @Composable
-fun WaitingOverlay(recognizingStatus: RecognizedStatus) =
+fun WaitingOverlay(recognizingStatus: RecognizedStatus, onCancel: () -> Unit) =
     when (recognizingStatus) {
         is RecognizedStatus.None -> Unit
 
@@ -181,7 +183,7 @@ fun WaitingOverlay(recognizingStatus: RecognizedStatus) =
         is RecognizedStatus.Analyzing ->
             WaitingOverlay(
                 text = stringResource(R.string.analyze),
-                onCancel = recognizingStatus::onCancel
+                onCancel = onCancel
             )
 
         is RecognizedStatus.Recognizing ->
@@ -189,7 +191,7 @@ fun WaitingOverlay(recognizingStatus: RecognizedStatus) =
                 text = stringResource(R.string.recognize) +
                         "\n%3d%%".format((recognizingStatus.progress*100).roundToInt()),
                 progress = recognizingStatus.progress,
-                onCancel = recognizingStatus::onCancel,
+                onCancel = onCancel,
             )
     }
 

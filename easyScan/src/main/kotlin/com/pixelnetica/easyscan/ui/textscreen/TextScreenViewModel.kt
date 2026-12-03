@@ -8,9 +8,9 @@ import com.pixelnetica.design.lang.LanguageManager
 import com.pixelnetica.easyscan.AppTagger
 import com.pixelnetica.easyscan.data.EasyScanRepository
 import com.pixelnetica.easyscan.data.Page
+import com.pixelnetica.easyscan.data.TextProfile
 import com.pixelnetica.easyscan.ui.viewitem.PageViewId
 import com.pixelnetica.easyscan.ui.viewitem.providePageViewId
-import com.pixelnetica.scanning.ScanPicture
 import com.pixelnetica.scanning.ScanText
 import com.pixelnetica.support.Tag
 import dagger.Module
@@ -20,16 +20,20 @@ import dagger.hilt.android.components.ViewModelComponent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.scopes.ViewModelScoped
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Named
@@ -47,8 +51,22 @@ class TextScreenViewModel @Inject constructor(
     val languagesTitle = languageManager.getDisplayString(2)
 
     // ReadHandler implementation
-    val imagePicture: Flow<ScanPicture?> =
-        repository.queryOriginalPicture(pageId)
+    val editorPicture = repository.queryOriginalPicture(pageId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val textProfile = repository.queryTextProfile(pageId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val recognitionFailures = repository.queryRecognitionFailures(pageId)
+    private val _editConflicts = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val editConflicts = _editConflicts.asSharedFlow()
+    private val _refreshDecision = MutableStateFlow(false)
+    val refreshDecision = _refreshDecision.asStateFlow()
+
+    enum class RefreshChoice { Save, Discard, KeepEditing }
+    private class Draft(val text: ScanText, val resultId: String?)
+    private var draft: Draft? = null
+    private var persistedText = initialModifiedText
 
     /**
      * The page has no image to read from, and none is coming.
@@ -82,8 +100,8 @@ class TextScreenViewModel @Inject constructor(
             .queryModifiedText(pageId)
             .distinctUntilChanged()
             .onEach { modifiedText ->
-//                log.d("Update modifiedText from repository = ${modifiedText.toString().lines().firstOrNull()}")
-                emit(modifiedText)
+                persistedText = modifiedText
+                if (draft == null) emit(modifiedText)
             }.launchIn(viewModelScope)
     }
     val modifiedText: Flow<ScanText> = _modifiedText
@@ -93,38 +111,63 @@ class TextScreenViewModel @Inject constructor(
             it.isReady
         }
 
-    fun cancel() = refresh(false)
+    fun cancel(generation: Long) = repository.cancelRecognition(pageId, generation)
 
-    fun refresh(force: Boolean) {
-        repository.refreshRecognition(pageId, force)
+    fun requestRefresh() {
+        if (textProfile.value?.canRefresh != true) return
+        if (draft != null) _refreshDecision.value = true
+        else repository.refreshRecognition(pageId)
     }
 
-    fun onModifiedTextChanged(modifiedText: ScanText) {
-        viewModelScope.launch {
-            _modifiedText.emit(modifiedText)
+    fun chooseRefresh(choice: RefreshChoice) {
+        if (!_refreshDecision.value) return
+        _refreshDecision.value = false
+        when (choice) {
+            RefreshChoice.Save -> saveChanges()
+            RefreshChoice.Discard -> {
+                draft = null
+                _modifiedText.value = persistedText
+                requestRefresh()
+            }
+            RefreshChoice.KeepEditing -> Unit
         }
     }
 
+    fun keepExisting(profile: TextProfile) {
+        viewModelScope.launch { repository.acknowledgeTextProfile(pageId, profile) }
+    }
+
+    fun onModifiedTextChanged(modifiedText: ScanText) {
+        val profile = textProfile.value ?: return
+        if (modifiedText == _modifiedText.value) return
+        val previous = draft
+        draft = Draft(modifiedText, if (previous == null) profile.resultId else previous.resultId)
+        _modifiedText.value = modifiedText
+    }
+
     fun delete() {
+        draft = null
+        _refreshDecision.value = false
         repository.deleteRecognition(pageId)
     }
 
     fun saveChanges() {
-        // Save only modified text
-        _modifiedText.value.also {
-            if (it !== initialModifiedText) {
-                repository.updateModifiedText(pageId, it)
-            }
+        val saved = draft ?: return
+        viewModelScope.launch(NonCancellable) {
+            val accepted = repository.saveTextDraft(pageId, saved.resultId, saved.text)
+            if (accepted && draft === saved) draft = null
+            if (!accepted) _editConflicts.tryEmit(Unit)
         }
     }
 
     init {
-        // Start recognize when recognized text is missing
-        viewModelScope.launch {
-            if (repository.queryRecognitionTask(pageId).first().isNothing) {
-                refresh(true)
+        textProfile.onEach { profile ->
+            val current = draft
+            if (current != null && (profile?.hasSavedText != true || current.resultId != profile.resultId)) {
+                _editConflicts.tryEmit(Unit)
             }
-        }
+        }.launchIn(viewModelScope)
+        repository.refreshRecognition(pageId, initialOnly = true)
     }
 
     data class InconsistentLanguages(val currentLanguages: String, val textLanguages: String)

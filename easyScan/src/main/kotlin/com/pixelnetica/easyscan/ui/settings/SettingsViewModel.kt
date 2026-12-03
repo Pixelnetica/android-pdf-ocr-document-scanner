@@ -6,7 +6,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 
 @HiltViewModel
-class SettingsDialogViewModel @Inject constructor(
+class SettingsViewModel @Inject constructor(
     val languageManager: LanguageManager
 ): ViewModel() {
     val languages = languageManager.getDisplayString(2)

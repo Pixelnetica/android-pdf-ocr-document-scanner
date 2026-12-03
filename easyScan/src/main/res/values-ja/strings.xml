@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="loading">読み込み中…</string>
+    <string name="page_applying_crop">切り抜きを適用中…</string>
+    <string name="page_crop_save_failed">切り抜きを保存できませんでした。</string>
+    <string name="page_preview_render_failed">ページのプレビューを表示できませんでした。</string>
     <string name="analyze">分析中…</string>
     <string name="recognize">認識</string>
     <string name="read_empty_text">このページにはテキストが見つかりません。</string>

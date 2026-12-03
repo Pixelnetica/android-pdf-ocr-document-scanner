@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
-import com.pixelnetica.camera.CameraContract
 import com.pixelnetica.composable.DraggableItem
 import com.pixelnetica.composable.drawableResource
 import com.pixelnetica.composable.isDragging
@@ -37,6 +36,8 @@ import com.pixelnetica.composable.rememberDragDropState
 import com.pixelnetica.easyscan.AppTagger
 import com.pixelnetica.easyscan.R
 import com.pixelnetica.easyscan.ui.TestTags
+import com.pixelnetica.easyscan.ui.theme.appTopBarColors
+import com.pixelnetica.easyscan.ui.rememberEasyScanCamera
 import com.pixelnetica.easyscan.ui.viewitem.*
 import com.pixelnetica.easyscan.analytics.AnalyticsEvent
 import com.pixelnetica.easyscan.analytics.AnalyticsResult
@@ -53,8 +54,13 @@ fun PageListScreen(
     viewModel: PageListViewModel = hiltViewModel(),
 ) {
 
+    // The launcher keys on the contract it is given, so a contract built
+    // inline is a new one on every recomposition and the launcher is
+    // re-registered each time. One contract, remembered, is what the launcher
+    // expects.
+    val context = LocalContext.current
     val imagePicker = rememberLauncherForActivityResult(
-        contract = ImagePicker.create(LocalContext.current)) { uriList ->
+        contract = remember(context) { ImagePicker.create(context) }) { uriList ->
         //When the user has selected a photo, its URI is returned here
         AppAnalytics.log(AnalyticsEvent.ScanCompleted(
             source = AnalyticsSource.GALLERY,
@@ -64,8 +70,9 @@ fun PageListScreen(
         viewModel.createNewPages(uriList)
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = CameraContract()) { uriList ->
+    val openCamera = rememberEasyScanCamera(
+        onLaunch = { AppAnalytics.log(AnalyticsEvent.ScanStarted(AnalyticsSource.CAMERA)) },
+    ) { uriList ->
         AppAnalytics.log(AnalyticsEvent.ScanCompleted(
             source = AnalyticsSource.CAMERA,
             result = if (uriList.isEmpty()) AnalyticsResult.CANCELLED else AnalyticsResult.SUCCESS,
@@ -101,6 +108,7 @@ fun PageListScreen(
             if (checkedCount > 0) {
                 // Action Mode for checked pages
                 TopAppBar(
+                    colors = appTopBarColors(),
                     navigationIcon = {
                         IconButton(
                             onClick = { viewModel.checkAllPages(false) },
@@ -167,6 +175,7 @@ fun PageListScreen(
                 )
             } else {
                 TopAppBar(
+                    colors = appTopBarColors(),
                     navigationIcon = {
                         // TODO: Replace to app icon
                         Icon(
@@ -212,10 +221,9 @@ fun PageListScreen(
         floatingActionButton = {
             AnimatedVisibility(visible = !isScrolledToEnd) {
                 FloatingActionButton(
-                    onClick = {
-                        AppAnalytics.log(AnalyticsEvent.ScanStarted(AnalyticsSource.CAMERA))
-                        cameraLauncher.launch(CameraContract.CameraParams())
-                    },
+                    onClick = openCamera,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 ) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_camera),

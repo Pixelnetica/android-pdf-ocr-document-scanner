@@ -16,8 +16,12 @@ import dagger.hilt.android.components.ViewModelComponent
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.scopes.ViewModelScoped
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import javax.inject.Inject
 import javax.inject.Named
@@ -56,6 +60,22 @@ class ShareViewModel
         .queryPagesUnavailable(pageIds)
 
     /**
+     * An export that could not be written, as the exception that stopped it.
+     * The dialog reports it instead of bringing its buttons back as though
+     * nothing had been asked for, and keeps reporting it until the next
+     * export is asked for - a failure that stayed on screen over a later,
+     * successful export would be a lie about it.
+     */
+    private val exportFailure = MutableStateFlow<String?>(null)
+    val shareFailure = exportFailure.asStateFlow()
+
+    init {
+        repository.queryShareFailure()
+            .onEach { exportFailure.value = it }
+            .launchIn(viewModelScope)
+    }
+
+    /**
      * To show progress bar
      */
     val hasShareSessions = repository
@@ -84,6 +104,9 @@ class ShareViewModel
     }
 
     fun sharePages(type: ShareType) {
+        // The dialog stays open across exports, so a message from the last one
+        // must not outlive the request that replaces it.
+        exportFailure.value = null
         val shareType = ShareSession.Type.values()[type.ordinal]
         AppAnalytics.log(
             AnalyticsEvent.ShareDocument(

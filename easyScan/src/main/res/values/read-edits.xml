@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_read_refresh_edits">Unsaved text edits</string>
+    <string name="action_read_save_edits">Save edits</string>
+    <string name="action_read_discard_recognize">Discard and recognize</string>
+    <string name="action_read_keep_editing">Keep editing</string>
+    <string name="error_recognition">Text could not be recognized. Please check the selected languages and try again.</string>
+    <string name="msg_read_edit_conflict">Saved text changed while you were editing. Your draft is still available.</string>
+</resources>

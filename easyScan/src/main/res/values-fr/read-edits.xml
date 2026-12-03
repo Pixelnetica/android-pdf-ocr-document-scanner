@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="title_read_refresh_edits">Modifications du texte non enregistrées</string>
+    <string name="action_read_save_edits">Enregistrer les modifications</string>
+    <string name="action_read_discard_recognize">Abandonner et reconnaître</string>
+    <string name="action_read_keep_editing">Continuer à modifier</string>
+    <string name="error_recognition">Le texte n\'a pas pu être reconnu. Veuillez vérifier les langues sélectionnées et réessayer.</string>
+    <string name="msg_read_edit_conflict">Le texte enregistré a changé pendant la modification. Votre brouillon reste disponible.</string>
+</resources>

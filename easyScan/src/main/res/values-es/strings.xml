@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="loading">Cargando…</string>
+    <string name="page_applying_crop">Aplicando recorte…</string>
+    <string name="page_crop_save_failed">No se pudo guardar el recorte.</string>
+    <string name="page_preview_render_failed">No se pudo mostrar la vista previa de la página.</string>
     <string name="analyze">Analizando…</string>
     <string name="recognize">Reconocimiento</string>
     <string name="read_empty_text">No se puede encontrar ningún texto en esta página.</string>

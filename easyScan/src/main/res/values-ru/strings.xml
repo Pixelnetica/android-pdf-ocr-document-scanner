@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="loading">Загрузка…</string>
+    <string name="page_applying_crop">Применение обрезки…</string>
+    <string name="page_crop_save_failed">Не удалось сохранить обрезку.</string>
+    <string name="page_preview_render_failed">Не удалось отобразить предпросмотр страницы.</string>
     <string name="analyze">Анализ…</string>
     <string name="recognize">Распознавание</string>
     <string name="read_empty_text">Текст на странице не обнаружен</string>

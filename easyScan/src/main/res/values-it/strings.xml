@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="loading">Caricamento in corso…</string>
+    <string name="page_applying_crop">Applicazione del ritaglio…</string>
+    <string name="page_crop_save_failed">Impossibile salvare il ritaglio.</string>
+    <string name="page_preview_render_failed">Impossibile visualizzare l’anteprima della pagina.</string>
     <string name="analyze">Analisi in corso…</string>
     <string name="recognize">Riconoscimento</string>
     <string name="read_empty_text">Non riesco a trovare alcun testo in questa pagina.</string>
